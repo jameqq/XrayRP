@@ -87,6 +87,7 @@ type UserResponse struct {
 	DeviceLimit int     `json:"node_iplimit"`
 	UUID        string  `json:"uuid"`
 	AliveIP     int     `json:"alive_ip"`
+	LocalIP     *int    `json:"local_alive_ip"`
 }
 
 // Response is the common response

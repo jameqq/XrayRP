@@ -44,7 +44,10 @@ type APIClient struct {
 	lastReportAt        time.Time
 	access              sync.Mutex
 	version             string
-	eTags               map[string]string
+	eTags               sync.Map
+	queueMu             sync.Mutex
+	durable             bool
+	lastBatch           int64
 }
 
 // New create api instance
@@ -67,6 +70,7 @@ func New(apiConfig *api.Config) *APIClient {
 	})
 
 	client.SetBaseURL(apiConfig.APIHost)
+	client.SetHeader("X-XrayRP-Sync", "2")
 	// Create Key for each requests
 	client.SetQueryParam("key", apiConfig.Key)
 	// Add support for muKey
@@ -87,7 +91,6 @@ func New(apiConfig *api.Config) *APIClient {
 		LocalRuleList:       localRuleList,
 		DisableCustomConfig: apiConfig.DisableCustomConfig,
 		LastReportOnline:    make(map[int]int),
-		eTags:               make(map[string]string),
 	}
 }
 
@@ -139,6 +142,13 @@ func (c *APIClient) Debug() {
 	c.client.SetDebug(true)
 }
 
+func (c *APIClient) InvalidateUsers() { c.eTags.Delete("users") }
+func (c *APIClient) validator(key string) string {
+	v, _ := c.eTags.Load(key)
+	tag, _ := v.(string)
+	return tag
+}
+
 func (c *APIClient) assembleURL(path string) string {
 	return c.APIHost + path
 }
@@ -148,10 +158,19 @@ func (c *APIClient) parseResponse(res *resty.Response, path string, err error) (
 		return nil, fmt.Errorf("request %s failed: %s", c.assembleURL(path), err)
 	}
 
+	if res == nil {
+		return nil, fmt.Errorf("missing response for %s", path)
+	}
 	if res.StatusCode() >= 400 {
 		return nil, fmt.Errorf("request %s failed: status %d", c.assembleURL(path), res.StatusCode())
 	}
-	response := res.Result().(*Response)
+	if res.StatusCode() != 200 {
+		return nil, fmt.Errorf("invalid response for %s", path)
+	}
+	response, ok := res.Result().(*Response)
+	if !ok || response == nil {
+		return nil, fmt.Errorf("missing response for %s", path)
+	}
 
 	if response.Ret != 1 {
 		return nil, fmt.Errorf("request %s returned unexpected ret code", c.assembleURL(path))
@@ -164,16 +183,12 @@ func (c *APIClient) GetNodeInfo() (nodeInfo *api.NodeInfo, err error) {
 	path := fmt.Sprintf("/mod_mu/nodes/%d/info", c.NodeID)
 	res, err := c.client.R().
 		SetResult(&Response{}).
-		SetHeader("If-None-Match", c.eTags["node"]).
+		SetHeader("If-None-Match", c.validator("node")).
 		ForceContentType("application/json").
 		Get(path)
 	// Etag identifier for a specific version of a resource. StatusCode = 304 means no changed
-	if res.StatusCode() == 304 {
+	if err == nil && res != nil && res.StatusCode() == 304 {
 		return nil, errors.New(api.NodeNotModified)
-	}
-
-	if res.Header().Get("ETag") != "" && res.Header().Get("ETag") != c.eTags["node"] {
-		c.eTags["node"] = res.Header().Get("ETag")
 	}
 
 	response, err := c.parseResponse(res, path, err)
@@ -230,6 +245,7 @@ func (c *APIClient) GetNodeInfo() (nodeInfo *api.NodeInfo, err error) {
 		return nil, fmt.Errorf("parse node info failed: %s, \nError: %s", string(res), err)
 	}
 
+	c.eTags.Store("node", res.Header().Get("ETag"))
 	return nodeInfo, nil
 }
 
@@ -263,17 +279,13 @@ func (c *APIClient) GetUserList() (UserList *[]api.UserInfo, err error) {
 	path := "/mod_mu/users"
 	res, err := c.client.R().
 		SetQueryParam("node_id", strconv.Itoa(c.NodeID)).
-		SetHeader("If-None-Match", c.eTags["users"]).
+		SetHeader("If-None-Match", c.validator("users")).
 		SetResult(&Response{}).
 		ForceContentType("application/json").
 		Get(path)
 	// Etag identifier for a specific version of a resource. StatusCode = 304 means no changed
-	if res.StatusCode() == 304 {
+	if err == nil && res != nil && res.StatusCode() == 304 {
 		return nil, errors.New(api.UserNotModified)
-	}
-
-	if res.Header().Get("ETag") != "" && res.Header().Get("ETag") != c.eTags["users"] {
-		c.eTags["users"] = res.Header().Get("ETag")
 	}
 
 	response, err := c.parseResponse(res, path, err)
@@ -288,9 +300,17 @@ func (c *APIClient) GetUserList() (UserList *[]api.UserInfo, err error) {
 	}
 	userList, err := c.ParseUserListResponse(userListResponse)
 	if err != nil {
-		res, _ := json.Marshal(userListResponse)
-		return nil, fmt.Errorf("parse user list failed: %s", string(res))
+		return nil, fmt.Errorf("parse user list failed: %w", err)
 	}
+	if res.Header().Get("X-Traffic-Protocol") == "2" {
+		c.queueMu.Lock()
+		c.durable = true
+		if c.lastBatch == 0 {
+			c.lastBatch = time.Now().Unix()
+		}
+		c.queueMu.Unlock()
+	}
+	c.eTags.Store("users", res.Header().Get("ETag"))
 	return userList, nil
 }
 
@@ -327,8 +347,6 @@ func (c *APIClient) ReportNodeOnlineUsers(onlineUserList *[]api.OnlineUser) erro
 		data[i] = OnlineUser{UID: user.UID, IP: user.IP}
 		reportOnline[user.UID]++ // will start from 1 if key doesn’t exist
 	}
-	c.LastReportOnline = reportOnline // Update LastReportOnline
-	c.lastReportAt = time.Now()
 
 	postData := &PostData{Data: data}
 	path := "/mod_mu/users/aliveip"
@@ -344,6 +362,8 @@ func (c *APIClient) ReportNodeOnlineUsers(onlineUserList *[]api.OnlineUser) erro
 		return err
 	}
 
+	c.LastReportOnline = reportOnline
+	c.lastReportAt = time.Now()
 	return nil
 }
 
@@ -361,6 +381,11 @@ func (c *APIClient) ReportUserTraffic(userTraffic *[]api.UserTraffic) error {
 			UID:      traffic.UID,
 			Upload:   traffic.Upload,
 			Download: traffic.Download}
+	}
+	c.queueMu.Lock()
+	defer c.queueMu.Unlock()
+	if c.durable {
+		return c.enqueue(data, time.Now().Unix())
 	}
 	postData := &PostData{Data: data}
 	path := "/mod_mu/users/traffic"
@@ -384,17 +409,13 @@ func (c *APIClient) GetNodeRule() (*[]api.DetectRule, error) {
 	path := "/mod_mu/func/detect_rules"
 	res, err := c.client.R().
 		SetResult(&Response{}).
-		SetHeader("If-None-Match", c.eTags["rules"]).
+		SetHeader("If-None-Match", c.validator("rules")).
 		ForceContentType("application/json").
 		Get(path)
 
 	// Etag identifier for a specific version of a resource. StatusCode = 304 means no changed
-	if res.StatusCode() == 304 {
+	if err == nil && res != nil && res.StatusCode() == 304 {
 		return nil, errors.New(api.RuleNotModified)
-	}
-
-	if res.Header().Get("ETag") != "" && res.Header().Get("ETag") != c.eTags["rules"] {
-		c.eTags["rules"] = res.Header().Get("ETag")
 	}
 
 	response, err := c.parseResponse(res, path, err)
@@ -419,6 +440,7 @@ func (c *APIClient) GetNodeRule() (*[]api.DetectRule, error) {
 			Pattern: pattern,
 		})
 	}
+	c.eTags.Store("rules", res.Header().Get("ETag"))
 	return &ruleList, nil
 }
 
@@ -896,7 +918,9 @@ func (c *APIClient) ParseUserListResponse(userInfoResponse *[]UserResponse) (*[]
 		// If there is still device available, add the user
 		if deviceLimit > 0 && user.AliveIP > 0 {
 			lastOnline := 0
-			if v, ok := c.LastReportOnline[user.ID]; ok {
+			if user.LocalIP != nil {
+				lastOnline = *user.LocalIP
+			} else if v, ok := c.LastReportOnline[user.ID]; ok {
 				lastOnline = v
 			}
 			// If there are any available device.
@@ -904,7 +928,7 @@ func (c *APIClient) ParseUserListResponse(userInfoResponse *[]UserResponse) (*[]
 				deviceLimit = localDeviceLimit
 				// If this backend server has reported any user in the last reporting period.
 			} else if lastOnline > 0 {
-				deviceLimit = lastOnline
+				deviceLimit = min(lastOnline, deviceLimit)
 				// Remove this user.
 			} else {
 				continue

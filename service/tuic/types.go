@@ -37,8 +37,9 @@ type TuicService struct {
 	traffic      map[string]*userTraffic         // authKey -> counters
 	onlineIPs    map[string]map[string]struct{}  // authKey -> set of IPs
 	ipLastActive map[string]map[string]time.Time // authKey -> ip -> last active time
-	authUsers    []option.TUICUser               // users for sing-box TUIC authentication
-	rateLimiters map[string]*rate.Limiter        // authKey -> per-user speed limiter
+	authDirty    bool
+	authUsers    []option.TUICUser        // users for sing-box TUIC authentication
+	rateLimiters map[string]*rate.Limiter // authKey -> per-user speed limiter
 
 	// reloadMu prevents concurrent rebuilds of the underlying sing-box
 	// instance when node configuration or certificates change.

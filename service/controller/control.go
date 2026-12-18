@@ -198,6 +198,9 @@ func (c *Controller) addUsers(users []*protocol.User, tag string) error {
 		if err != nil {
 			return err
 		}
+		if present := userManager.GetUser(context.Background(), mUser.Email); present != nil && present.Account.Equals(mUser.Account) {
+			continue
+		}
 		err = userManager.AddUser(context.Background(), mUser)
 		if err != nil {
 			return err
@@ -230,6 +233,9 @@ func (c *Controller) removeUsers(users []string, tag string) error {
 		return fmt.Errorf("handler %s is not implement proxy.UserManager", err)
 	}
 	for _, email := range users {
+		if userManager.GetUser(context.Background(), email) == nil {
+			continue
+		}
 		err = userManager.RemoveUser(context.Background(), email)
 		if err != nil {
 			return err
@@ -257,15 +263,6 @@ func (c *Controller) getTraffic(email string) (up int64, down int64, upCounter s
 		}
 	}
 	return
-}
-
-func (c *Controller) resetTraffic(upCounterList *[]stats.Counter, downCounterList *[]stats.Counter) {
-	for _, upCounter := range *upCounterList {
-		upCounter.Set(0)
-	}
-	for _, downCounter := range *downCounterList {
-		downCounter.Set(0)
-	}
 }
 
 func (c *Controller) AddInboundLimiter(tag string, nodeSpeedLimit uint64, userList *[]api.UserInfo, globalDeviceLimitConfig *limiter.GlobalDeviceLimitConfig) error {

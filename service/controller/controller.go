@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -28,6 +29,7 @@ type LimitInfo struct {
 }
 
 type Controller struct {
+	monitorMu    sync.Mutex
 	server       *core.Instance
 	config       *Config
 	clientInfo   api.ClientInfo
@@ -212,6 +214,8 @@ func (c *Controller) Close() error {
 }
 
 func (c *Controller) nodeInfoMonitor() (err error) {
+	c.monitorMu.Lock()
+	defer c.monitorMu.Unlock()
 	// delay to start
 	if time.Since(c.startAt) < time.Duration(c.config.UpdatePeriodic)*time.Second {
 		return nil
@@ -315,7 +319,8 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 			// Socks/HTTP don't support incremental user changes — full rebuild
 			if c.nodeInfo.NodeType == "Socks" || c.nodeInfo.NodeType == "HTTP" {
 				if err := c.rebuildInboundWithUsers(newUserInfo, c.nodeInfo); err != nil {
-					c.logger.Print(err)
+					c.retryUsers(err)
+					return nil
 				}
 				if err := c.AddInboundLimiter(c.Tag, c.nodeInfo.SpeedLimit, newUserInfo, c.config.GlobalDeviceLimitConfig); err != nil {
 					c.logger.Print(err)
@@ -324,23 +329,26 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 			} else {
 				deleted, added = compareUserList(c.userList, newUserInfo)
 				if len(deleted) > 0 {
-					deletedEmail := make([]string, len(deleted))
-					for i, u := range deleted {
-						deletedEmail[i] = fmt.Sprintf("%s|%s|%d", c.Tag, u.Email, u.UID)
+					emails := make([]string, len(deleted))
+					for i := range deleted {
+						emails[i] = c.buildUserTag(&deleted[i])
 					}
-					err := c.removeUsers(deletedEmail, c.Tag)
-					if err != nil {
-						c.logger.Print(err)
+					if err := c.removeUsers(emails, c.Tag); err != nil {
+						c.retryUsers(err)
+						return nil
 					}
 				}
 				if len(added) > 0 {
-					err = c.addNewUser(&added, c.nodeInfo)
-					if err != nil {
-						c.logger.Print(err)
+					if err := c.addNewUser(&added, c.nodeInfo); err != nil {
+						c.retryUsers(err)
+						return nil
 					}
-					// Update Limiter
-					if err := c.UpdateInboundLimiter(c.Tag, &added); err != nil {
-						c.logger.Print(err)
+				}
+				limits := changedLimits(c.userList, newUserInfo)
+				if len(limits) > 0 {
+					if err := c.UpdateInboundLimiter(c.Tag, &limits); err != nil {
+						c.retryUsers(err)
+						return nil
 					}
 				}
 			}
@@ -506,32 +514,56 @@ func (c *Controller) addNewUser(userInfo *[]api.UserInfo, nodeInfo *api.NodeInfo
 	return nil
 }
 
+func (c *Controller) retryUsers(err error) {
+	c.logger.Print(err)
+	if a, ok := c.apiClient.(interface{ InvalidateUsers() }); ok {
+		a.InvalidateUsers()
+	}
+}
+
+func changedLimits(old, new *[]api.UserInfo) []api.UserInfo {
+	previous := make(map[int]api.UserInfo, len(*old))
+	for _, u := range *old {
+		previous[u.UID] = u
+	}
+	var out []api.UserInfo
+	for _, u := range *new {
+		p, ok := previous[u.UID]
+		if !ok || p.Email != u.Email || p.SpeedLimit != u.SpeedLimit || p.DeviceLimit != u.DeviceLimit {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 func compareUserList(old, new *[]api.UserInfo) (deleted, added []api.UserInfo) {
-	// Use UID as the primary key for O(N) comparison instead of the full struct
-	// which is expensive to hash with 50k users.
-	type userKey struct {
-		UID   int
-		Email string
+	// A stable UID is not a credential. Replace changed credentials under
+	// the same tag; leave speed/device-only changes to the limiter.
+	type key struct {
+		id    int
+		email string
 	}
-
-	oldMap := make(map[userKey]api.UserInfo, len(*old))
-	for _, v := range *old {
-		oldMap[userKey{v.UID, v.Email}] = v
+	previous := make(map[key]api.UserInfo, len(*old))
+	for _, u := range *old {
+		previous[key{u.UID, u.Email}] = u
 	}
-
-	newMap := make(map[userKey]struct{}, len(*new))
-	for _, v := range *new {
-		k := userKey{v.UID, v.Email}
-		newMap[k] = struct{}{}
-		if _, exists := oldMap[k]; !exists {
-			added = append(added, v)
+	for _, u := range *new {
+		k := key{u.UID, u.Email}
+		prior, ok := previous[k]
+		delete(previous, k)
+		if !ok {
+			added = append(added, u)
+			continue
+		}
+		auth := prior
+		auth.SpeedLimit, auth.DeviceLimit = u.SpeedLimit, u.DeviceLimit
+		if auth != u {
+			deleted = append(deleted, prior)
+			added = append(added, u)
 		}
 	}
-
-	for k, v := range oldMap {
-		if _, exists := newMap[k]; !exists {
-			deleted = append(deleted, v)
-		}
+	for _, u := range previous {
+		deleted = append(deleted, u)
 	}
 
 	return deleted, added
@@ -549,6 +581,8 @@ func limitUser(c *Controller, user api.UserInfo, silentUsers *[]api.UserInfo) {
 }
 
 func (c *Controller) userInfoMonitor() (err error) {
+	c.monitorMu.Lock()
+	defer c.monitorMu.Unlock()
 	// delay to start
 	if time.Since(c.startAt) < time.Duration(c.config.UpdatePeriodic)*time.Second {
 		return nil
@@ -591,8 +625,11 @@ func (c *Controller) userInfoMonitor() (err error) {
 	// Get User traffic — optimized: pre-allocate and batch
 	userCount := len(*c.userList)
 	userTraffic := make([]api.UserTraffic, 0, userCount/10) // typically ~10% have traffic
-	upCounterList := make([]stats.Counter, 0, userCount/10)
-	downCounterList := make([]stats.Counter, 0, userCount/10)
+	type delta struct {
+		counter stats.Counter
+		bytes   int64
+	}
+	var counters []delta
 	AutoSpeedLimit := int64(c.config.AutoSpeedLimitConfig.Limit)
 	UpdatePeriodic := int64(c.config.UpdatePeriodic)
 	limitedUsers := make([]api.UserInfo, 0)
@@ -626,10 +663,10 @@ func (c *Controller) userInfoMonitor() (err error) {
 				Download: down})
 
 			if upCounter != nil {
-				upCounterList = append(upCounterList, upCounter)
+				counters = append(counters, delta{upCounter, up})
 			}
 			if downCounter != nil {
-				downCounterList = append(downCounterList, downCounter)
+				counters = append(counters, delta{downCounter, down})
 			}
 		} else {
 			delete(c.warnedUsers, user)
@@ -650,10 +687,18 @@ func (c *Controller) userInfoMonitor() (err error) {
 		if err != nil {
 			c.logger.Print(err)
 		} else {
-			c.resetTraffic(&upCounterList, &downCounterList)
+			// Subtract the acknowledged snapshot only. Connections keep adding bytes during HTTP.
+			for _, d := range counters {
+				d.counter.Add(-d.bytes)
+			}
 		}
 	}
 
+	if len(userTraffic) == 0 {
+		if client, ok := c.apiClient.(interface{ FlushPending() }); ok {
+			client.FlushPending()
+		}
+	}
 	// Report Online info
 	if onlineDevice, err := c.GetOnlineDevice(c.Tag); err != nil {
 		c.logger.Print(err)

@@ -92,7 +92,7 @@ func (s *TuicService) Start() error {
 	s.box = boxInstance
 
 	go func() {
-		if err := s.box.Start(); err != nil {
+		if err := boxInstance.Start(); err != nil {
 			s.logger.Errorf("TUIC sing-box start error: %v", err)
 		}
 	}()
@@ -218,11 +218,11 @@ func (s *TuicService) reloadNode(nodeInfo *api.NodeInfo) error {
 	s.box = boxInstance
 	s.inboundTag = inboundTag
 
-	go func() {
-		if err := s.box.Start(); err != nil {
-			s.logger.Errorf("TUIC box start error after reload: %v", err)
-		}
-	}()
+	if err := boxInstance.Start(); err != nil {
+		_ = boxInstance.Close()
+		s.box = nil
+		return err
+	}
 
 	s.logger.Infof("TUIC node reloaded on %s:%d", s.config.ListenIP, s.nodeInfo.Port)
 	return nil

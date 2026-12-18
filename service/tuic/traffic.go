@@ -313,6 +313,20 @@ func (s *TuicService) userMonitor() error {
 		}
 	}
 
+	// Account for the outgoing credentials even if the next user pull fails.
+	userTraffic, onlineUsers, snapshot := s.collectUsage()
+	if len(userTraffic) > 0 && !s.config.DisableUploadTraffic {
+		if err = s.apiClient.ReportUserTraffic(&userTraffic); err != nil {
+			s.logger.Print(err)
+			// Restore counters so traffic is not lost and can be retried.
+			s.restoreTraffic(snapshot)
+		}
+	}
+	if len(userTraffic) == 0 {
+		if client, ok := s.apiClient.(interface{ FlushPending() }); ok {
+			client.FlushPending()
+		}
+	}
 	usersChanged := true
 	newUserInfo, err := s.apiClient.GetUserList()
 	if err != nil {
@@ -324,7 +338,18 @@ func (s *TuicService) userMonitor() error {
 		}
 	}
 	if usersChanged {
+		old := s.authUsers
 		s.syncUsers(newUserInfo)
+		if !reflect.DeepEqual(old, s.authUsers) {
+			s.authDirty = true
+		}
+	}
+	if s.authDirty {
+		if err := s.reloadNode(s.nodeInfo); err != nil {
+			s.logger.Print(err)
+		} else {
+			s.authDirty = false
+		}
 	}
 
 	// Check Rule
@@ -340,14 +365,6 @@ func (s *TuicService) userMonitor() error {
 		}
 	}
 
-	userTraffic, onlineUsers, snapshot := s.collectUsage()
-	if len(userTraffic) > 0 && !s.config.DisableUploadTraffic {
-		if err = s.apiClient.ReportUserTraffic(&userTraffic); err != nil {
-			s.logger.Print(err)
-			// Restore counters so traffic is not lost and can be retried.
-			s.restoreTraffic(snapshot)
-		}
-	}
 	shouldReportEmpty := strings.Contains(fmt.Sprintf("%T", s.apiClient), "sspanel.APIClient")
 	if len(onlineUsers) > 0 || shouldReportEmpty {
 		if err = s.apiClient.ReportNodeOnlineUsers(&onlineUsers); err != nil {

@@ -281,6 +281,24 @@ func (h *Hysteria2Service) userMonitor() error {
 	}
 
 	// Update User
+	// Account for the outgoing credentials even if the next user pull fails.
+	userTraffic, onlineUsers, snapshot := h.collectUsage()
+	if len(userTraffic) > 0 {
+		var reportErr error
+		if !h.config.DisableUploadTraffic {
+			reportErr = h.apiClient.ReportUserTraffic(&userTraffic)
+		}
+		if reportErr != nil {
+			h.logger.Print(reportErr)
+			// Restore counters so traffic is not lost and can be retried.
+			h.restoreTraffic(snapshot)
+		}
+	}
+	if len(userTraffic) == 0 {
+		if client, ok := h.apiClient.(interface{ FlushPending() }); ok {
+			client.FlushPending()
+		}
+	}
 	usersChanged := true
 	newUserInfo, err := h.apiClient.GetUserList()
 	if err != nil {
@@ -309,18 +327,6 @@ func (h *Hysteria2Service) userMonitor() error {
 	}
 
 	// Collect traffic & online users
-	userTraffic, onlineUsers, snapshot := h.collectUsage()
-	if len(userTraffic) > 0 {
-		var reportErr error
-		if !h.config.DisableUploadTraffic {
-			reportErr = h.apiClient.ReportUserTraffic(&userTraffic)
-		}
-		if reportErr != nil {
-			h.logger.Print(reportErr)
-			// Restore counters so traffic is not lost and can be retried.
-			h.restoreTraffic(snapshot)
-		}
-	}
 	shouldReportEmpty := strings.Contains(fmt.Sprintf("%T", h.apiClient), "sspanel.APIClient")
 	if len(onlineUsers) > 0 || shouldReportEmpty {
 		if err = h.apiClient.ReportNodeOnlineUsers(&onlineUsers); err != nil {
