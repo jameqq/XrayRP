@@ -92,7 +92,7 @@ func (s *AnyTLSService) Start() error {
 		return err
 	}
 	api.ConfirmUsers(s.apiClient)
-	s.clock.Start(s.apiClient, s.config.UpdatePeriodic, s.userMonitor)
+	s.clock.Start(s.apiClient, s.config.UpdatePeriodic, s.checkpoint)
 	interval := time.Duration(s.config.UpdatePeriodic) * time.Second
 	s.tasks = []periodicTask{
 		{
@@ -137,6 +137,7 @@ func (s *AnyTLSService) Close() error {
 		}
 	}
 	s.tasks = nil
+	defer func() { _ = s.checkpoint() }()
 	if s.box != nil {
 		return s.box.Close()
 	}

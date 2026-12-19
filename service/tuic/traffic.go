@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -82,6 +83,12 @@ func (s *TuicService) syncUsers(userInfo *[]api.UserInfo) {
 	}
 
 	s.users = newUsers
+	sort.Slice(authUsers, func(i, j int) bool {
+		if authUsers[i].Name == authUsers[j].Name {
+			return authUsers[i].Password < authUsers[j].Password
+		}
+		return authUsers[i].Name < authUsers[j].Name
+	})
 	s.authUsers = authUsers
 	s.rateLimiters = newRateLimiters
 
@@ -230,6 +237,9 @@ func (s *TuicService) updateOnlineIPSimple(uuid, host string) {
 }
 
 func (s *TuicService) collectUsage() ([]api.UserTraffic, []api.OnlineUser, map[string]userTraffic) {
+	return s.takeSample(true)
+}
+func (s *TuicService) takeSample(includeOnline bool) ([]api.UserTraffic, []api.OnlineUser, map[string]userTraffic) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -259,6 +269,9 @@ func (s *TuicService) collectUsage() ([]api.UserTraffic, []api.OnlineUser, map[s
 
 	// Collect online users before clearing
 	// This mimics the behavior of traditional Xray protocols (VMess/VLESS/Trojan)
+	if !includeOnline {
+		return uts, nil, snapshot
+	}
 	var online []api.OnlineUser
 	for uuid, ipSet := range s.onlineIPs {
 		user, ok := s.users[uuid]
@@ -456,4 +469,21 @@ func determineRate(nodeLimit, userLimit uint64) (limit uint64) {
 		return nodeLimit
 	}
 	return nodeLimit
+}
+
+func (s *TuicService) checkpoint() error {
+	s.monitorMu.Lock()
+	defer s.monitorMu.Unlock()
+	journal, ok := s.apiClient.(api.TrafficJournal)
+	if !ok || s.config == nil || s.config.DisableUploadTraffic || !journal.Durable() {
+		return nil
+	}
+	at := time.Now().Unix()
+	rows, _, snapshot := s.takeSample(false)
+	if err := journal.Checkpoint(rows, at); err != nil {
+		s.restoreTraffic(snapshot)
+		s.logger.Print(err)
+		return err
+	}
+	return nil
 }

@@ -5,6 +5,11 @@ import (
 	"time"
 )
 
+type TrafficJournal interface {
+	Durable() bool
+	Checkpoint([]UserTraffic, int64) error
+}
+
 func ConfirmUsers(a API) {
 	if c, ok := a.(interface{ UsersApplied() }); ok {
 		c.UsersApplied()
@@ -30,7 +35,7 @@ func (b *BillingClock) Start(a API, interval int, sample func() error) {
 		var last int64
 		for {
 			at := client.NextBoundary()
-			delay := time.Until(time.Unix(at-2, 0))
+			delay := time.Until(time.Unix(at-1, 0))
 			sampleDue := at > last && delay > 0 && delay < 24*time.Hour
 			if !sampleDue {
 				delay = time.Duration(interval) * time.Second

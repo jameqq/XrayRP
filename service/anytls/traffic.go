@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -91,6 +92,12 @@ func (s *AnyTLSService) syncUsers(userInfo *[]api.UserInfo) {
 	}
 
 	s.users = newUsers
+	sort.Slice(authUsers, func(i, j int) bool {
+		if authUsers[i].Name == authUsers[j].Name {
+			return authUsers[i].Password < authUsers[j].Password
+		}
+		return authUsers[i].Name < authUsers[j].Name
+	})
 	s.authUsers = authUsers
 	s.rateLimiters = newRateLimiters
 
@@ -209,6 +216,9 @@ func (s *AnyTLSService) updateOnlineIP(uuid string, addr net.Addr) {
 }
 
 func (s *AnyTLSService) collectUsage() ([]api.UserTraffic, []api.OnlineUser, map[string]userTraffic) {
+	return s.takeSample(true)
+}
+func (s *AnyTLSService) takeSample(includeOnline bool) ([]api.UserTraffic, []api.OnlineUser, map[string]userTraffic) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -238,6 +248,9 @@ func (s *AnyTLSService) collectUsage() ([]api.UserTraffic, []api.OnlineUser, map
 
 	// Collect online users before clearing
 	// This mimics the behavior of traditional Xray protocols (VMess/VLESS/Trojan)
+	if !includeOnline {
+		return uts, nil, snapshot
+	}
 	var online []api.OnlineUser
 	for uuid, ipSet := range s.onlineIPs {
 		user, ok := s.users[uuid]
@@ -457,4 +470,21 @@ func (s *AnyTLSService) updateOnlineIPSimple(uuid, host string) {
 	} else {
 		s.ipLastActive[uuid] = map[string]time.Time{host: time.Now()}
 	}
+}
+
+func (s *AnyTLSService) checkpoint() error {
+	s.monitorMu.Lock()
+	defer s.monitorMu.Unlock()
+	journal, ok := s.apiClient.(api.TrafficJournal)
+	if !ok || s.config == nil || s.config.DisableUploadTraffic || !journal.Durable() {
+		return nil
+	}
+	at := time.Now().Unix()
+	rows, _, snapshot := s.takeSample(false)
+	if err := journal.Checkpoint(rows, at); err != nil {
+		s.restoreTraffic(snapshot)
+		s.logger.Print(err)
+		return err
+	}
+	return nil
 }

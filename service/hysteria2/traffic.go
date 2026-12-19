@@ -185,6 +185,9 @@ func determineRate(nodeLimit, userLimit uint64) (limit uint64) {
 // callers can restore the counters if reporting fails, avoiding silent
 // loss of usage data.
 func (h *Hysteria2Service) collectUsage() ([]api.UserTraffic, []api.OnlineUser, map[string]userTraffic) {
+	return h.takeSample(true)
+}
+func (h *Hysteria2Service) takeSample(includeOnline bool) ([]api.UserTraffic, []api.OnlineUser, map[string]userTraffic) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -217,6 +220,9 @@ func (h *Hysteria2Service) collectUsage() ([]api.UserTraffic, []api.OnlineUser, 
 
 	// Collect online users before clearing
 	// This mimics the behavior of traditional Xray protocols (VMess/VLESS/Trojan)
+	if !includeOnline {
+		return uts, nil, snapshot
+	}
 	var onlineUsers []api.OnlineUser
 	for uuid, ipSet := range h.onlineIPs {
 		user, ok := h.users[uuid]
@@ -400,5 +406,22 @@ func (h *Hysteria2Service) nodeMonitor() error {
 		h.logger.Printf("Hysteria2 node reload failed: %v", err)
 	}
 
+	return nil
+}
+
+func (h *Hysteria2Service) checkpoint() error {
+	h.monitorMu.Lock()
+	defer h.monitorMu.Unlock()
+	journal, ok := h.apiClient.(api.TrafficJournal)
+	if !ok || h.config == nil || h.config.DisableUploadTraffic || !journal.Durable() {
+		return nil
+	}
+	at := time.Now().Unix()
+	rows, _, snapshot := h.takeSample(false)
+	if err := journal.Checkpoint(rows, at); err != nil {
+		h.restoreTraffic(snapshot)
+		h.logger.Print(err)
+		return err
+	}
 	return nil
 }

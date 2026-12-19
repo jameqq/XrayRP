@@ -61,7 +61,7 @@ func (c *APIClient) UsersApplied() {
 }
 
 func (c *APIClient) listRequest() *resty.Request {
-	r := c.client.R().SetHeader("X-List-Sync", "1").SetHeader("X-Backend-Version", "9.12.19")
+	r := c.client.R().SetHeader("X-List-Sync", "1").SetHeader("X-Backend-Version", "9.12.20")
 	if c.list.applied != "" {
 		r.SetHeader("X-List-Applied", c.list.applied)
 	}
@@ -71,12 +71,19 @@ func (c *APIClient) listRequest() *resty.Request {
 			r.SetHeader("X-List-Base", c.list.revision)
 		}
 	}
-	pending, oldest, isolated := queueStats(c.queueDir())
+	pending, oldest, isolated, amount := inspectQueue(c.queueDir())
+	r.SetHeader("X-Queue-Bytes", fmt.Sprint(amount)).SetHeader("X-Node-Time", fmt.Sprint(time.Now().Unix())).SetHeader("X-Panel-Ms", fmt.Sprint(c.lastLatency.Load()))
 	r.SetHeader("X-Traffic-Queue", fmt.Sprintf("%d,%d,%d,%d", pending, oldest, isolated, c.failed.Load()))
 	return r
 }
 
-func queueStats(dir string) (count int, oldest int64, isolated int) {
+func queueStats(dir string) (int, int64, int) {
+	n, t, b, _ := inspectQueue(dir)
+	return n, t, b
+}
+
+// Bound the work of inspecting large queues. -1 denotes an unknown byte total.
+func inspectQueue(dir string) (count int, oldest int64, isolated int, amount int64) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -96,6 +103,22 @@ func queueStats(dir string) (count int, oldest int64, isolated int) {
 			continue
 		}
 		count++
+		if amount >= 0 {
+			info, e := f.Info()
+			if count > 128 || e != nil || info.Size() > 2<<20 {
+				amount = -1
+			} else {
+				raw, err := os.ReadFile(filepath.Join(dir, f.Name()))
+				var b trafficBatch
+				if err != nil || json.Unmarshal(raw, &b) != nil {
+					amount = -1
+				} else {
+					for _, row := range b.Data {
+						amount += row.Upload + row.Download
+					}
+				}
+			}
+		}
 		if oldest == 0 {
 			if info, err := f.Info(); err == nil {
 				oldest = info.ModTime().Unix()

@@ -51,6 +51,7 @@ type APIClient struct {
 	lastBatch           int64
 	list                listState
 	failed              atomic.Int64
+	lastLatency         atomic.Int64
 	boundary            atomic.Int64
 }
 
@@ -69,7 +70,7 @@ func New(apiConfig *api.Config) *APIClient {
 		if errors.As(err, &v) {
 			// v.Response contains the last response from the server
 			// v.Err contains the original error
-			log.Print(v.Err)
+			log.Printf("SSPanel transport error (%T)", v.Err)
 		}
 	})
 
@@ -160,7 +161,7 @@ func (c *APIClient) assembleURL(path string) string {
 
 func (c *APIClient) parseResponse(res *resty.Response, path string, err error) (*Response, error) {
 	if err != nil {
-		return nil, fmt.Errorf("request %s failed: %s", c.assembleURL(path), err)
+		return nil, fmt.Errorf("request %s failed (%T)", path, err)
 	}
 
 	if res == nil {
@@ -240,14 +241,14 @@ func (c *APIClient) GetNodeInfo() (nodeInfo *api.NodeInfo, err error) {
 	} else {
 		nodeInfo, err = c.ParseSSPanelNodeInfo(nodeInfoResponse)
 		if err != nil {
-			res, _ := json.Marshal(nodeInfoResponse)
-			return nil, fmt.Errorf("parse node info failed: %s, \nError: %s, \nPlease check the doc of custom_config for help: https://xrayr-project.github.io/XrayR-doc/dui-jie-sspanel/sspanel/sspanel_custom_config", string(res), err)
+
+			return nil, fmt.Errorf("parse node info failed: %s, \nError: %s, \nPlease check the doc of custom_config for help: https://xrayr-project.github.io/XrayR-doc/dui-jie-sspanel/sspanel/sspanel_custom_config", "[redacted]", err)
 		}
 	}
 
 	if err != nil {
-		res, _ := json.Marshal(nodeInfoResponse)
-		return nil, fmt.Errorf("parse node info failed: %s, \nError: %s", string(res), err)
+
+		return nil, fmt.Errorf("parse node info failed: %s, \nError: %s", "[redacted]", err)
 	}
 
 	c.eTags.Store("node", res.Header().Get("ETag"))
@@ -284,12 +285,14 @@ func (c *APIClient) GetUserList() (UserList *[]api.UserInfo, err error) {
 	c.list.Lock()
 	defer c.list.Unlock()
 	path := "/mod_mu/users"
+	started := time.Now()
 	res, err := c.listRequest().
 		SetQueryParam("node_id", strconv.Itoa(c.NodeID)).
 		SetResult(&Response{}).
 		ForceContentType("application/json").
 		Get(path)
 	if err == nil && res != nil && (res.StatusCode() == 200 || res.StatusCode() == 304) {
+		c.lastLatency.Store(time.Since(started).Milliseconds())
 		if at, err := strconv.ParseInt(res.Header().Get("X-Billing-Boundary"), 10, 64); err == nil {
 			c.boundary.Store(at)
 		}

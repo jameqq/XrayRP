@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/Mtoly/XrayRP/api"
 	log "github.com/sirupsen/logrus"
 	"os"
 	"path/filepath"
@@ -29,6 +30,38 @@ func (c *APIClient) queueDir() string {
 // Only return an error to the counter owner before durable handoff. Once
 // committed to disk, the exact same report ID is used until acknowledged.
 func (c *APIClient) enqueue(data []UserTraffic, now int64) error {
+	if err := c.persist(data, now); err != nil {
+		return err
+	}
+	if err := c.flush(c.queueDir()); err != nil {
+		c.failed.Add(1)
+		log.Warnf("Node %d traffic retained locally: %v", c.NodeID, err)
+	} else {
+		c.failed.Store(0)
+	}
+	return nil
+}
+
+// Checkpoints do no network I/O. Only durable queues may accept ownership.
+func (c *APIClient) Checkpoint(rows []api.UserTraffic, at int64) error {
+	c.queueMu.Lock()
+	defer c.queueMu.Unlock()
+	if !c.durable {
+		return fmt.Errorf("no durable traffic protocol")
+	}
+	data := make([]UserTraffic, 0, len(rows))
+	for _, x := range rows {
+		data = append(data, UserTraffic{UID: x.UID, Upload: x.Upload, Download: x.Download})
+	}
+	return c.persist(data, at)
+}
+func (c *APIClient) Durable() bool {
+	c.queueMu.Lock()
+	defer c.queueMu.Unlock()
+	return c.durable
+}
+
+func (c *APIClient) persist(data []UserTraffic, now int64) error {
 	dir := c.queueDir()
 	if len(data) != 0 {
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -71,12 +104,6 @@ func (c *APIClient) enqueue(data []UserTraffic, now int64) error {
 		}
 	}
 	c.lastBatch = now
-	if err := c.flush(dir); err != nil {
-		c.failed.Add(1)
-		log.Warnf("Node %d traffic retained locally: %v", c.NodeID, err)
-	} else {
-		c.failed.Store(0)
-	}
 	return nil
 }
 
@@ -118,6 +145,9 @@ func (c *APIClient) flush(dir string) error {
 			}
 			log.Warnf("Node %d: rejected batch isolated (HTTP %d)", c.NodeID, res.StatusCode())
 			continue
+		}
+		if err == nil && res != nil && res.StatusCode() == 422 && res.Header().Get("X-Clock-Skew") == "1" {
+			return fmt.Errorf("panel rejected sample time, check system clock")
 		}
 		if err != nil || res == nil || res.StatusCode() != 200 {
 			return fmt.Errorf("panel unavailable")

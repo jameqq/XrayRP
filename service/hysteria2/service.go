@@ -110,7 +110,7 @@ func (h *Hysteria2Service) Start() error {
 
 	// Periodic tasks: user/traffic monitor, node monitor and optional cert
 	// monitor for ACME (dns/http/tls) certificates.
-	h.clock.Start(h.apiClient, h.config.UpdatePeriodic, h.userMonitor)
+	h.clock.Start(h.apiClient, h.config.UpdatePeriodic, h.checkpoint)
 	interval := time.Duration(h.config.UpdatePeriodic) * time.Second
 	h.tasks = []periodicTask{
 		{
@@ -166,6 +166,7 @@ func (h *Hysteria2Service) Close() error {
 		}
 	}
 	h.tasks = nil
+	defer func() { _ = h.checkpoint() }()
 	if h.server != nil {
 		return h.server.Close()
 	}

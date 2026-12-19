@@ -193,7 +193,7 @@ func (c *Controller) Start() error {
 	}
 
 	api.ConfirmUsers(c.apiClient)
-	c.clock.Start(c.apiClient, c.config.UpdatePeriodic, c.userInfoMonitor)
+	c.clock.Start(c.apiClient, c.config.UpdatePeriodic, c.checkpoint)
 	// Start periodic tasks
 	for i := range c.tasks {
 		c.logger.Printf("Start %s periodic task", c.tasks[i].tag)
@@ -214,6 +214,43 @@ func (c *Controller) Close() error {
 		}
 	}
 
+	return c.checkpoint()
+}
+
+func (c *Controller) checkpoint() error {
+	c.monitorMu.Lock()
+	defer c.monitorMu.Unlock()
+	journal, ok := c.apiClient.(api.TrafficJournal)
+	if !ok || c.config == nil || c.config.DisableUploadTraffic || c.userList == nil || !journal.Durable() {
+		return nil
+	}
+	at := time.Now().Unix()
+	var rows []api.UserTraffic
+	type delta struct {
+		counter stats.Counter
+		value   int64
+	}
+	var counters []delta
+	for _, u := range *c.userList {
+		up, down, x, y := c.getTraffic(c.buildUserTag(&u))
+		if up <= 0 && down <= 0 {
+			continue
+		}
+		rows = append(rows, api.UserTraffic{UID: u.UID, Upload: up, Download: down})
+		if x != nil {
+			counters = append(counters, delta{x, up})
+		}
+		if y != nil {
+			counters = append(counters, delta{y, down})
+		}
+	}
+	if err := journal.Checkpoint(rows, at); err != nil {
+		c.logger.Print(err)
+		return err
+	}
+	for _, d := range counters {
+		d.counter.Add(-d.value)
+	}
 	return nil
 }
 
