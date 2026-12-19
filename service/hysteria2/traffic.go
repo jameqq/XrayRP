@@ -265,22 +265,14 @@ func (h *Hysteria2Service) restoreTraffic(snapshot map[string]userTraffic) {
 // - refresh user list
 // - report user traffic and online users.
 func (h *Hysteria2Service) userMonitor() error {
+	h.monitorMu.Lock()
+	defer h.monitorMu.Unlock()
 	// delay to start
 	if time.Since(h.startAt) < time.Duration(h.config.UpdatePeriodic)*time.Second {
 		return nil
 	}
 
 	// Get server status
-	CPU, Mem, Disk, Uptime, err := serverstatus.GetSystemInfo()
-	if err != nil {
-		h.logger.Print(err)
-	} else {
-		if err = h.apiClient.ReportNodeStatus(&api.NodeStatus{CPU: CPU, Mem: Mem, Disk: Disk, Uptime: Uptime}); err != nil {
-			h.logger.Print(err)
-		}
-	}
-
-	// Update User
 	// Account for the outgoing credentials even if the next user pull fails.
 	userTraffic, onlineUsers, snapshot := h.collectUsage()
 	if len(userTraffic) > 0 {
@@ -299,6 +291,16 @@ func (h *Hysteria2Service) userMonitor() error {
 			client.FlushPending()
 		}
 	}
+	CPU, Mem, Disk, Uptime, statusErr := serverstatus.GetSystemInfo()
+	if statusErr != nil {
+		h.logger.Print(statusErr)
+	} else {
+		if err := h.apiClient.ReportNodeStatus(&api.NodeStatus{CPU: CPU, Mem: Mem, Disk: Disk, Uptime: Uptime}); err != nil {
+			h.logger.Print(err)
+		}
+	}
+
+	// Update User
 	usersChanged := true
 	newUserInfo, err := h.apiClient.GetUserList()
 	if err != nil {
@@ -311,6 +313,7 @@ func (h *Hysteria2Service) userMonitor() error {
 	}
 	if usersChanged {
 		h.syncUsers(newUserInfo)
+		api.ConfirmUsers(h.apiClient)
 	}
 
 	// Check Rule
@@ -329,7 +332,7 @@ func (h *Hysteria2Service) userMonitor() error {
 	// Collect traffic & online users
 	shouldReportEmpty := strings.Contains(fmt.Sprintf("%T", h.apiClient), "sspanel.APIClient")
 	if len(onlineUsers) > 0 || shouldReportEmpty {
-		if err = h.apiClient.ReportNodeOnlineUsers(&onlineUsers); err != nil {
+		if err := h.apiClient.ReportNodeOnlineUsers(&onlineUsers); err != nil {
 			h.logger.Print(err)
 		} else if len(onlineUsers) == 0 && shouldReportEmpty {
 			h.logger.Debug("Report empty aliveip list to SSPanel for offline cleanup")
@@ -341,7 +344,7 @@ func (h *Hysteria2Service) userMonitor() error {
 		if detectResult, err := h.rules.GetDetectResult(h.tag); err != nil {
 			h.logger.Print(err)
 		} else if len(*detectResult) > 0 {
-			if err = h.apiClient.ReportIllegal(detectResult); err != nil {
+			if err := h.apiClient.ReportIllegal(detectResult); err != nil {
 				h.logger.Print(err)
 			} else {
 				h.logger.Printf("Report %d illegal behaviors", len(*detectResult))
@@ -357,6 +360,8 @@ func (h *Hysteria2Service) userMonitor() error {
 // Hysteria2 server when needed. This avoids having to restart the whole
 // XrayR process when you edit the node on the panel.
 func (h *Hysteria2Service) nodeMonitor() error {
+	h.monitorMu.Lock()
+	defer h.monitorMu.Unlock()
 	// delay to start, keep in sync with userMonitor behaviour
 	if time.Since(h.startAt) < time.Duration(h.config.UpdatePeriodic)*time.Second {
 		return nil

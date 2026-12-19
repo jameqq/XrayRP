@@ -16,6 +16,8 @@ import (
 )
 
 type AnyTLSService struct {
+	clock     api.BillingClock
+	monitorMu sync.Mutex
 	apiClient api.API
 	config    *controller.Config
 

@@ -72,7 +72,10 @@ func (c *APIClient) enqueue(data []UserTraffic, now int64) error {
 	}
 	c.lastBatch = now
 	if err := c.flush(dir); err != nil {
+		c.failed.Add(1)
 		log.Warnf("Node %d traffic retained locally: %v", c.NodeID, err)
+	} else {
+		c.failed.Store(0)
 	}
 	return nil
 }
@@ -100,11 +103,22 @@ func (c *APIClient) flush(dir string) error {
 			return err
 		}
 		var batch trafficBatch
-		if err = json.Unmarshal(raw, &batch); err != nil || len(batch.ID) != 32 {
-			return fmt.Errorf("invalid pending batch")
+		if err = json.Unmarshal(raw, &batch); err != nil || len(batch.ID) != 32 || len(batch.Data) == 0 || batch.Start > batch.End || e.Name() != fmt.Sprintf("%012d-%s.json", batch.End, batch.ID) {
+			if err = os.Rename(path, path+".bad"); err != nil {
+				return err
+			}
+			log.Warnf("Node %d: isolated invalid traffic batch", c.NodeID)
+			continue
 		}
 		res, err := c.client.R().SetQueryParam("node_id", fmt.Sprint(c.NodeID)).
 			SetHeader("Content-Type", "application/json").SetBody(raw).SetResult(&Response{}).ForceContentType("application/json").Post("/mod_mu/users/traffic-v2")
+		if err == nil && res != nil && (res.StatusCode() == 409 || res.StatusCode() == 422 && res.Header().Get("X-Clock-Skew") != "1") {
+			if err = os.Rename(path, path+".bad"); err != nil {
+				return err
+			}
+			log.Warnf("Node %d: rejected batch isolated (HTTP %d)", c.NodeID, res.StatusCode())
+			continue
+		}
 		if err != nil || res == nil || res.StatusCode() != 200 {
 			return fmt.Errorf("panel unavailable")
 		}

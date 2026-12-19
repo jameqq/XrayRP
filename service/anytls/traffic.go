@@ -279,23 +279,16 @@ func (s *AnyTLSService) restoreTraffic(snapshot map[string]userTraffic) {
 }
 
 func (s *AnyTLSService) userMonitor() error {
+	s.monitorMu.Lock()
+	defer s.monitorMu.Unlock()
 	if time.Since(s.startAt) < time.Duration(s.config.UpdatePeriodic)*time.Second {
 		return nil
-	}
-
-	CPU, Mem, Disk, Uptime, err := serverstatus.GetSystemInfo()
-	if err != nil {
-		s.logger.Print(err)
-	} else {
-		if err = s.apiClient.ReportNodeStatus(&api.NodeStatus{CPU: CPU, Mem: Mem, Disk: Disk, Uptime: Uptime}); err != nil {
-			s.logger.Print(err)
-		}
 	}
 
 	// Account for the outgoing credentials even if the next user pull fails.
 	userTraffic, onlineUsers, snapshot := s.collectUsage()
 	if len(userTraffic) > 0 && !s.config.DisableUploadTraffic {
-		if err = s.apiClient.ReportUserTraffic(&userTraffic); err != nil {
+		if err := s.apiClient.ReportUserTraffic(&userTraffic); err != nil {
 			s.logger.Print(err)
 			// Restore counters so traffic is not lost and can be retried.
 			s.restoreTraffic(snapshot)
@@ -306,6 +299,15 @@ func (s *AnyTLSService) userMonitor() error {
 			client.FlushPending()
 		}
 	}
+	CPU, Mem, Disk, Uptime, statusErr := serverstatus.GetSystemInfo()
+	if statusErr != nil {
+		s.logger.Print(statusErr)
+	} else {
+		if err := s.apiClient.ReportNodeStatus(&api.NodeStatus{CPU: CPU, Mem: Mem, Disk: Disk, Uptime: Uptime}); err != nil {
+			s.logger.Print(err)
+		}
+	}
+
 	usersChanged := true
 	newUserInfo, err := s.apiClient.GetUserList()
 	if err != nil {
@@ -330,6 +332,9 @@ func (s *AnyTLSService) userMonitor() error {
 			s.authDirty = false
 		}
 	}
+	if !s.authDirty {
+		api.ConfirmUsers(s.apiClient)
+	}
 
 	// Check Rule
 	if !s.config.DisableGetRule && s.rules != nil {
@@ -346,7 +351,7 @@ func (s *AnyTLSService) userMonitor() error {
 
 	shouldReportEmpty := strings.Contains(fmt.Sprintf("%T", s.apiClient), "sspanel.APIClient")
 	if len(onlineUsers) > 0 || shouldReportEmpty {
-		if err = s.apiClient.ReportNodeOnlineUsers(&onlineUsers); err != nil {
+		if err := s.apiClient.ReportNodeOnlineUsers(&onlineUsers); err != nil {
 			s.logger.Print(err)
 		} else if len(onlineUsers) == 0 && shouldReportEmpty {
 			s.logger.Debug("Report empty aliveip list to SSPanel for offline cleanup")
@@ -358,7 +363,7 @@ func (s *AnyTLSService) userMonitor() error {
 		if detectResult, err := s.rules.GetDetectResult(s.tag); err != nil {
 			s.logger.Print(err)
 		} else if len(*detectResult) > 0 {
-			if err = s.apiClient.ReportIllegal(detectResult); err != nil {
+			if err := s.apiClient.ReportIllegal(detectResult); err != nil {
 				s.logger.Print(err)
 			} else {
 				s.logger.Printf("Report %d illegal behaviors", len(*detectResult))
@@ -373,6 +378,8 @@ func (s *AnyTLSService) userMonitor() error {
 // (port, TLS/SNI, AnyTLS-specific options, etc.) and hot-reloads the sing-box
 // instance when a change is detected.
 func (s *AnyTLSService) nodeMonitor() error {
+	s.monitorMu.Lock()
+	defer s.monitorMu.Unlock()
 	if time.Since(s.startAt) < time.Duration(s.config.UpdatePeriodic)*time.Second {
 		return nil
 	}

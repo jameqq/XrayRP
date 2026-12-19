@@ -132,7 +132,13 @@ func run() error {
 			return
 		}
 
-		// Swap to the new config and panel instance after successful parse.
+		for _, node := range newPanelConfig.NodesConfig {
+			if node == nil || node.ApiConfig == nil || node.ApiConfig.APIHost == "" {
+				log.Error("Hot reload: incomplete node configuration, retaining existing services")
+				return
+			}
+		}
+		previous := panelConfig
 		if err := p.Close(); err != nil {
 			log.Error("Hot reload: failed to close old panel")
 		}
@@ -149,7 +155,13 @@ func run() error {
 		p = panel.New(panelConfig)
 
 		if err := p.Start(); err != nil {
-			log.Error("Hot reload: failed to start new panel")
+			log.Error("Hot reload: failed to start new panel, restoring previous configuration")
+			_ = p.Close()
+			panelConfig = previous
+			p = panel.New(previous)
+			if retry := p.Start(); retry != nil {
+				log.Error("Hot reload: unable to restart the previous configuration")
+			}
 			return
 		}
 		lastTime = time.Now()

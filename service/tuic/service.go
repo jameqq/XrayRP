@@ -91,26 +91,27 @@ func (s *TuicService) Start() error {
 	}
 	s.box = boxInstance
 
-	go func() {
-		if err := boxInstance.Start(); err != nil {
-			s.logger.Errorf("TUIC sing-box start error: %v", err)
-		}
-	}()
-
+	if err := boxInstance.Start(); err != nil {
+		_ = boxInstance.Close()
+		s.box = nil
+		return err
+	}
+	api.ConfirmUsers(s.apiClient)
+	s.clock.Start(s.apiClient, s.config.UpdatePeriodic, s.userMonitor)
 	interval := time.Duration(s.config.UpdatePeriodic) * time.Second
 	s.tasks = []periodicTask{
 		{
 			tag: s.tag,
 			Periodic: &task.Periodic{
 				Interval: interval,
-				Execute:  s.userMonitor,
+				Execute:  api.Stagger(s.apiClient.Describe().NodeID, s.config.UpdatePeriodic, s.userMonitor),
 			},
 		},
 		{
 			tag: "node monitor",
 			Periodic: &task.Periodic{
 				Interval: interval,
-				Execute:  s.nodeMonitor,
+				Execute:  api.Stagger(s.apiClient.Describe().NodeID, s.config.UpdatePeriodic, s.nodeMonitor),
 			},
 		},
 	}
@@ -134,6 +135,7 @@ func (s *TuicService) Start() error {
 }
 
 func (s *TuicService) Close() error {
+	s.clock.Stop()
 	for _, t := range s.tasks {
 		if t.Periodic != nil {
 			t.Periodic.Close()
@@ -204,6 +206,11 @@ func (s *TuicService) reloadNode(nodeInfo *api.NodeInfo) error {
 		}
 	}
 
+	boxInstance, inboundTag, err := s.buildSingBox()
+	if err != nil {
+		s.nodeInfo = oldInfo
+		return err
+	}
 	if s.box != nil {
 		if err := s.box.Close(); err != nil {
 			s.logger.Printf("TUIC reload: failed to close old box: %v", err)
@@ -211,16 +218,14 @@ func (s *TuicService) reloadNode(nodeInfo *api.NodeInfo) error {
 		s.box = nil
 	}
 
-	boxInstance, inboundTag, err := s.buildSingBox()
-	if err != nil {
-		return err
-	}
 	s.box = boxInstance
 	s.inboundTag = inboundTag
 
 	if err := boxInstance.Start(); err != nil {
 		_ = boxInstance.Close()
 		s.box = nil
+		s.nodeInfo = oldInfo
+		s.authDirty = true
 		return err
 	}
 

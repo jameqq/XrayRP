@@ -30,6 +30,7 @@ type LimitInfo struct {
 
 type Controller struct {
 	monitorMu    sync.Mutex
+	clock        api.BillingClock
 	server       *core.Instance
 	config       *Config
 	clientInfo   api.ClientInfo
@@ -171,13 +172,13 @@ func (c *Controller) Start() error {
 			tag: "node monitor",
 			Periodic: &task.Periodic{
 				Interval: time.Duration(c.config.UpdatePeriodic) * time.Second,
-				Execute:  c.nodeInfoMonitor,
+				Execute:  api.Stagger(c.apiClient.Describe().NodeID, c.config.UpdatePeriodic, c.nodeInfoMonitor),
 			}},
 		periodicTask{
 			tag: "user monitor",
 			Periodic: &task.Periodic{
 				Interval: time.Duration(c.config.UpdatePeriodic) * time.Second,
-				Execute:  c.userInfoMonitor,
+				Execute:  api.Stagger(c.apiClient.Describe().NodeID, c.config.UpdatePeriodic, c.userInfoMonitor),
 			}},
 	)
 
@@ -191,6 +192,8 @@ func (c *Controller) Start() error {
 			}})
 	}
 
+	api.ConfirmUsers(c.apiClient)
+	c.clock.Start(c.apiClient, c.config.UpdatePeriodic, c.userInfoMonitor)
 	// Start periodic tasks
 	for i := range c.tasks {
 		c.logger.Printf("Start %s periodic task", c.tasks[i].tag)
@@ -202,6 +205,7 @@ func (c *Controller) Start() error {
 
 // Close implement the Close() function of the service interface
 func (c *Controller) Close() error {
+	c.clock.Stop()
 	for i := range c.tasks {
 		if c.tasks[i].Periodic != nil {
 			if err := c.tasks[i].Periodic.Close(); err != nil {
@@ -303,7 +307,7 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 	if nodeInfoChanged {
 		err = c.addNewUser(newUserInfo, newNodeInfo)
 		if err != nil {
-			c.logger.Print(err)
+			c.retryUsers(err)
 			return nil
 		}
 
@@ -356,6 +360,7 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 		c.logger.Printf("%d user deleted, %d user added", len(deleted), len(added))
 	}
 	c.userList = newUserInfo
+	api.ConfirmUsers(c.apiClient)
 	return nil
 }
 
@@ -588,21 +593,6 @@ func (c *Controller) userInfoMonitor() (err error) {
 		return nil
 	}
 
-	// Get server status
-	CPU, Mem, Disk, Uptime, err := serverstatus.GetSystemInfo()
-	if err != nil {
-		c.logger.Print(err)
-	}
-	err = c.apiClient.ReportNodeStatus(
-		&api.NodeStatus{
-			CPU:    CPU,
-			Mem:    Mem,
-			Disk:   Disk,
-			Uptime: Uptime,
-		})
-	if err != nil {
-		c.logger.Print(err)
-	}
 	// Unlock users
 	if c.config.AutoSpeedLimitConfig.Limit > 0 && len(c.limitedUsers) > 0 {
 		toReleaseUsers := make([]api.UserInfo, 0)
@@ -698,6 +688,21 @@ func (c *Controller) userInfoMonitor() (err error) {
 		if client, ok := c.apiClient.(interface{ FlushPending() }); ok {
 			client.FlushPending()
 		}
+	}
+	// Get server status
+	CPU, Mem, Disk, Uptime, err := serverstatus.GetSystemInfo()
+	if err != nil {
+		c.logger.Print(err)
+	}
+	err = c.apiClient.ReportNodeStatus(
+		&api.NodeStatus{
+			CPU:    CPU,
+			Mem:    Mem,
+			Disk:   Disk,
+			Uptime: Uptime,
+		})
+	if err != nil {
+		c.logger.Print(err)
 	}
 	// Report Online info
 	if onlineDevice, err := c.GetOnlineDevice(c.Tag); err != nil {

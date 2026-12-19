@@ -96,6 +96,7 @@ func (h *Hysteria2Service) Start() error {
 		return err
 	}
 	h.server = srv
+	api.ConfirmUsers(h.apiClient)
 
 	go func() {
 		if err := h.server.Serve(); err != nil {
@@ -109,6 +110,7 @@ func (h *Hysteria2Service) Start() error {
 
 	// Periodic tasks: user/traffic monitor, node monitor and optional cert
 	// monitor for ACME (dns/http/tls) certificates.
+	h.clock.Start(h.apiClient, h.config.UpdatePeriodic, h.userMonitor)
 	interval := time.Duration(h.config.UpdatePeriodic) * time.Second
 	h.tasks = []periodicTask{
 		{
@@ -148,6 +150,7 @@ func (h *Hysteria2Service) Start() error {
 
 // Close implements service.Service.Close.
 func (h *Hysteria2Service) Close() error {
+	h.clock.Stop()
 	// Best-effort cleanup of any iptables rules we previously installed for
 	// Hysteria2 port hopping.
 	h.reloadMu.Lock()

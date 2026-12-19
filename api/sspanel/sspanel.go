@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -48,6 +49,9 @@ type APIClient struct {
 	queueMu             sync.Mutex
 	durable             bool
 	lastBatch           int64
+	list                listState
+	failed              atomic.Int64
+	boundary            atomic.Int64
 }
 
 // New create api instance
@@ -142,7 +146,8 @@ func (c *APIClient) Debug() {
 	c.client.SetDebug(true)
 }
 
-func (c *APIClient) InvalidateUsers() { c.eTags.Delete("users") }
+func (c *APIClient) NextBoundary() int64 { return c.boundary.Load() }
+func (c *APIClient) InvalidateUsers()    { c.eTags.Delete("users") }
 func (c *APIClient) validator(key string) string {
 	v, _ := c.eTags.Load(key)
 	tag, _ := v.(string)
@@ -276,13 +281,19 @@ func (c *APIClient) GetXrayRCertConfig() (*api.XrayRCertConfig, error) {
 
 // GetUserList will pull user form ssPanel
 func (c *APIClient) GetUserList() (UserList *[]api.UserInfo, err error) {
+	c.list.Lock()
+	defer c.list.Unlock()
 	path := "/mod_mu/users"
-	res, err := c.client.R().
+	res, err := c.listRequest().
 		SetQueryParam("node_id", strconv.Itoa(c.NodeID)).
-		SetHeader("If-None-Match", c.validator("users")).
 		SetResult(&Response{}).
 		ForceContentType("application/json").
 		Get(path)
+	if err == nil && res != nil && (res.StatusCode() == 200 || res.StatusCode() == 304) {
+		if at, err := strconv.ParseInt(res.Header().Get("X-Billing-Boundary"), 10, 64); err == nil {
+			c.boundary.Store(at)
+		}
+	}
 	// Etag identifier for a specific version of a resource. StatusCode = 304 means no changed
 	if err == nil && res != nil && res.StatusCode() == 304 {
 		return nil, errors.New(api.UserNotModified)
@@ -293,15 +304,32 @@ func (c *APIClient) GetUserList() (UserList *[]api.UserInfo, err error) {
 		return nil, err
 	}
 
-	userListResponse := new([]UserResponse)
-
-	if err := json.Unmarshal(response.Data, userListResponse); err != nil {
-		return nil, fmt.Errorf("unmarshal %s failed: %s", reflect.TypeOf(userListResponse), err)
+	var rows []UserResponse
+	revision := res.Header().Get("X-List-Revision")
+	delta := res.Header().Get("X-List-Delta") == "1"
+	if delta {
+		if revision == "" {
+			c.InvalidateUsers()
+			return nil, errors.New("missing revision")
+		}
+		rows, err = mergeList(c.list.rows, c.list.revision, response.Data)
+	} else {
+		err = json.Unmarshal(response.Data, &rows)
 	}
-	userList, err := c.ParseUserListResponse(userListResponse)
 	if err != nil {
-		return nil, fmt.Errorf("parse user list failed: %w", err)
+		c.InvalidateUsers()
+		return nil, err
 	}
+	userList, err := c.ParseUserListResponse(&rows)
+	if err != nil {
+		c.InvalidateUsers()
+		return nil, err
+	}
+	if !delta {
+		c.list.lastFull = time.Now()
+	}
+	c.list.rows = rows
+	c.list.revision = revision
 	if res.Header().Get("X-Traffic-Protocol") == "2" {
 		c.queueMu.Lock()
 		c.durable = true

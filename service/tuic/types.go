@@ -16,6 +16,8 @@ import (
 )
 
 type TuicService struct {
+	clock     api.BillingClock
+	monitorMu sync.Mutex
 	apiClient api.API
 	config    *controller.Config
 
