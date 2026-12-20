@@ -111,3 +111,14 @@ jobs:
       - name: Inspect image
         run: |
           docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+
+  dockerhub:
+    needs: merge
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    uses: ./.github/workflows/dockerhub.yml
+    with:
+      tag: ${{ github.event.release.tag_name }}
+      update_latest: false
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

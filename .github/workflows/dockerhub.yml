@@ -1,6 +1,19 @@
 name: Publish Docker Hub image
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      update_latest:
+        type: boolean
+        default: false
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_TOKEN:
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -31,7 +44,15 @@ jobs:
         env:
           IMAGE_TAG: ${{ inputs.tag }}
         run: |
-          image="ghcr.io/jameqq/xrayrp:$IMAGE_TAG"
+          [[ "$IMAGE_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            [[ "$IMAGE_TAG" =~ ^([vV]?\.?[0-9]+\.[0-9]+\.[0-9]+|20[0-9]{6})$ ]]
+          fi
+          source="ghcr.io/jameqq/xrayrp:$IMAGE_TAG"
+          digest=$(skopeo inspect --format '{{.Digest}}' "docker://$source")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "SOURCE_DIGEST=$digest" >> "$GITHUB_ENV"
+          image="ghcr.io/jameqq/xrayrp@$digest"
           docker pull "$image"
           container=$(docker create "$image")
           docker cp "$container:/usr/local/bin/XrayR" /tmp/XrayR
@@ -50,14 +71,14 @@ jobs:
           UPDATE_LATEST: ${{ inputs.update_latest }}
         run: |
           printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
-          source_digest=$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/jameqq/xrayrp:$IMAGE_TAG")
+          source_digest="$SOURCE_DIGEST"
           tags=("$IMAGE_TAG")
           if [ "$UPDATE_LATEST" = "true" ]; then
             tags+=(latest)
           fi
           for tag in "${tags[@]}"; do
             skopeo copy --all --preserve-digests \
-              "docker://ghcr.io/jameqq/xrayrp:$IMAGE_TAG" \
+              "docker://ghcr.io/jameqq/xrayrp@$source_digest" \
               "docker://docker.io/jamqi20/xray2023:$tag"
             target_digest=$(skopeo inspect --format '{{.Digest}}' "docker://docker.io/jamqi20/xray2023:$tag")
             test "$source_digest" = "$target_digest"
