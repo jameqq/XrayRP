@@ -61,7 +61,7 @@ func (c *APIClient) UsersApplied() {
 }
 
 func (c *APIClient) listRequest() *resty.Request {
-	r := c.client.R().SetHeader("X-List-Sync", "1").SetHeader("X-Backend-Version", "9.12.26")
+	r := c.client.R().SetHeader("X-List-Sync", "1").SetHeader("X-Backend-Version", "9.12.27")
 	if c.list.applied != "" {
 		r.SetHeader("X-List-Applied", c.list.applied)
 	}
