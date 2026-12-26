@@ -1,9 +1,9 @@
 package mydispatcher
 
 import (
+	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
-	"github.com/xtls/xray-core/features/stats"
 )
 
 type SizeStatWriter struct {

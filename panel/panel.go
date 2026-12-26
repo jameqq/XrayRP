@@ -158,7 +158,6 @@ func (p *Panel) loadCore(panelConfig *Config) (*core.Instance, error) {
 		App: []*serial.TypedMessage{
 			serial.ToTypedMessage(coreLogConfig.Build()),
 			serial.ToTypedMessage(&dispatcher.Config{}),
-			serial.ToTypedMessage(&mydispatcher.Config{}),
 			serial.ToTypedMessage(&stats.Config{}),
 			serial.ToTypedMessage(&proxyman.InboundConfig{}),
 			serial.ToTypedMessage(&proxyman.OutboundConfig{}),
@@ -195,6 +194,7 @@ func (p *Panel) Start() error {
 	p.serverMutex.Unlock()
 
 	// Load Nodes config
+	managed := mydispatcher.New(server)
 	for _, nodeConfig := range p.panelConfig.NodesConfig {
 		var apiClient api.API
 		switch nodeConfig.PanelType {
@@ -261,7 +261,7 @@ func (p *Panel) Start() error {
 		case strings.EqualFold(nodeType, "AnyTLS"):
 			controllerService = anytls.New(apiClient, controllerConfig)
 		default:
-			controllerService = controller.New(server, apiClient, controllerConfig, nodeConfig.PanelType)
+			controllerService = controller.NewWithDispatcher(server, apiClient, controllerConfig, nodeConfig.PanelType, managed)
 		}
 		p.serviceMutex.Lock()
 		p.Service = append(p.Service, controllerService)

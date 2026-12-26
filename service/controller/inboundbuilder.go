@@ -264,7 +264,7 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 	}
 
 	switch networkType {
-	case "tcp":
+	case "raw":
 		tcpSetting := &conf.TCPConfig{
 			AcceptProxyProtocol: config.EnableProxyProtocol || nodeInfo.AcceptProxyProtocol,
 			HeaderConfig:        nodeInfo.Header,
@@ -416,7 +416,7 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 	}
 
 	// Support ProxyProtocol for any transport protocol
-	if networkType != "tcp" && networkType != "ws" && (config.EnableProxyProtocol || nodeInfo.AcceptProxyProtocol) {
+	if networkType != "raw" && networkType != "websocket" && (config.EnableProxyProtocol || nodeInfo.AcceptProxyProtocol) {
 		sockoptConfig := &conf.SocketConfig{
 			AcceptProxyProtocol: config.EnableProxyProtocol || nodeInfo.AcceptProxyProtocol,
 		}

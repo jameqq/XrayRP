@@ -8,23 +8,21 @@ import (
 	"sync"
 	"time"
 
-	"github.com/xtls/xray-core/app/dispatcher"
+	"github.com/xtls/xray-core/app/dns/types"
+	"github.com/xtls/xray-core/app/outbound"
+	"github.com/xtls/xray-core/app/policy"
+	"github.com/xtls/xray-core/app/router"
+	routingSession "github.com/xtls/xray-core/app/router/session"
+	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/errors"
 	"github.com/xtls/xray-core/common/log"
 	"github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/common/pipe"
 	"github.com/xtls/xray-core/common/protocol"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/dns"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/features/routing"
-	routingSession "github.com/xtls/xray-core/features/routing/session"
-	"github.com/xtls/xray-core/features/stats"
-	"github.com/xtls/xray-core/transport"
-	"github.com/xtls/xray-core/transport/pipe"
 
 	"github.com/Mtoly/XrayRP/common/limiter"
 	"github.com/Mtoly/XrayRP/common/rule"
@@ -110,63 +108,30 @@ func (r *cachedReader) Interrupt() {
 	}
 }
 
-// DefaultDispatcher is a custom implementation that embeds the official dispatcher
-// and adds XrayR-specific features like rate limiting and rule management.
+// DefaultDispatcher holds the routing components, limits and rules for one Xray instance.
 type DefaultDispatcher struct {
-	*dispatcher.DefaultDispatcher
 	ohm         outbound.Manager
-	router      routing.Router
-	policy      policy.Manager
-	stats       stats.Manager
+	router      *router.Router
+	policy      *policy.Instance
+	stats       *stats.Instance
 	dns         dns.Client
 	fdns        dns.FakeDNSEngine
 	Limiter     *limiter.Limiter
 	RuleManager *rule.Manager
 }
 
-func init() {
-	common.Must(common.RegisterConfig((*Config)(nil), func(ctx context.Context, config interface{}) (interface{}, error) {
-		// First create the official dispatcher
-		officialDispatcher := new(dispatcher.DefaultDispatcher)
-		d := &DefaultDispatcher{
-			DefaultDispatcher: officialDispatcher,
-		}
-
-		if err := core.RequireFeatures(ctx, func(om outbound.Manager, router routing.Router, pm policy.Manager, sm stats.Manager, dc dns.Client) error {
-			core.OptionalFeatures(ctx, func(fdns dns.FakeDNSEngine) {
-				d.fdns = fdns
-			})
-			// Initialize the official dispatcher with an empty config
-			dispatcherConfig := &dispatcher.Config{
-				Settings: &dispatcher.SessionConfig{},
-			}
-			if err := officialDispatcher.Init(dispatcherConfig, om, router, pm, sm); err != nil {
-				return err
-			}
-			// Initialize our custom fields
-			return d.Init(config.(*Config), om, router, pm, sm, dc)
-		}); err != nil {
-			return nil, err
-		}
-		return d, nil
-	}))
-}
-
-// Init initializes DefaultDispatcher.
-func (d *DefaultDispatcher) Init(config *Config, om outbound.Manager, router routing.Router, pm policy.Manager, sm stats.Manager, dns dns.Client) error {
-	d.ohm = om
-	d.router = router
-	d.policy = pm
-	d.stats = sm
-	d.Limiter = limiter.New()
-	d.RuleManager = rule.New()
-	d.dns = dns
-	return nil
-}
-
-// Type implements common.HasType for registering as a separate feature, not overriding core dispatcher.
-func (*DefaultDispatcher) Type() interface{} {
-	return Type()
+// New shares the server's runtime components without replacing its native dispatcher.
+func New(server *core.Instance) *DefaultDispatcher {
+	return &DefaultDispatcher{
+		ohm:         server.Outbound,
+		router:      server.Router,
+		policy:      server.Policy,
+		stats:       server.Stats,
+		dns:         server.DNS,
+		fdns:        server.FakeDNS,
+		Limiter:     limiter.New(),
+		RuleManager: rule.New(),
+	}
 }
 
 // Start implements common.Runnable.
@@ -179,17 +144,17 @@ func (*DefaultDispatcher) Close() error {
 	return nil
 }
 
-func (d *DefaultDispatcher) getLink(ctx context.Context) (*transport.Link, *transport.Link, error) {
+func (d *DefaultDispatcher) getLink(ctx context.Context) (*buf.Link, *buf.Link, error) {
 	opt := pipe.OptionsFromContext(ctx)
 	uplinkReader, uplinkWriter := pipe.New(opt...)
 	downlinkReader, downlinkWriter := pipe.New(opt...)
 
-	inboundLink := &transport.Link{
+	inboundLink := &buf.Link{
 		Reader: downlinkReader,
 		Writer: uplinkWriter,
 	}
 
-	outboundLink := &transport.Link{
+	outboundLink := &buf.Link{
 		Reader: uplinkReader,
 		Writer: downlinkWriter,
 	}
@@ -263,7 +228,7 @@ func (d *DefaultDispatcher) shouldOverride(ctx context.Context, result SniffResu
 }
 
 // Dispatch implements routing.Dispatcher.
-func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destination) (*transport.Link, error) {
+func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destination) (*buf.Link, error) {
 	if !destination.IsValid() {
 		return nil, newError("Dispatcher: Invalid destination")
 	}
@@ -323,7 +288,7 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
 }
 
 // DispatchLink implements routing.Dispatcher.
-func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.Destination, outbound *transport.Link) error {
+func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.Destination, outbound *buf.Link) error {
 	if !destination.IsValid() {
 		return newError("Dispatcher: Invalid destination.")
 	}
@@ -432,7 +397,7 @@ func sniffer(ctx context.Context, cReader *cachedReader, metadataOnly bool, netw
 	return contentResult, contentErr
 }
 
-func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.Link, destination net.Destination) {
+func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, destination net.Destination) {
 	// Note: dns.HostsLookup interface has been removed in Xray-core v25.10.15
 	// The hosts lookup functionality is now handled internally by the DNS client
 	// Previous code for hosts lookup has been removed to maintain compatibility

@@ -3,7 +3,6 @@ package mydispatcher_test
 import (
 	"testing"
 
-	. "github.com/xtls/xray-core/app/dispatcher"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 )
@@ -27,7 +26,7 @@ func (c *TestCounter) Set(v int64) int64 {
 
 func TestStatsWriter(t *testing.T) {
 	var c TestCounter
-	writer := &SizeStatWriter{
+	writer := &buf.SizeStatWriter{
 		Counter: &c,
 		Writer:  buf.Discard,
 	}

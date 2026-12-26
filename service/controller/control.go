@@ -2,20 +2,21 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	log "github.com/sirupsen/logrus"
+	"github.com/xtls/xray-core/app/outbound"
+	"github.com/xtls/xray-core/app/policy"
+	proxymanout "github.com/xtls/xray-core/app/proxyman/outbound"
+	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/common"
+	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/protocol"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/inbound"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/proxy"
-	"github.com/xtls/xray-core/transport"
 
 	"github.com/Mtoly/XrayRP/api"
 	"github.com/Mtoly/XrayRP/common/limiter"
@@ -52,8 +53,8 @@ func isXrayRManagedTag(tag string) bool {
 // audit rules and ensure userland path is used for stats.
 type dataPathWrapper struct {
 	outbound.Handler
-	pm      policy.Manager
-	sm      stats.Manager
+	pm      *policy.Instance
+	sm      *stats.Instance
 	limiter *limiter.Limiter
 	// ruleMgr provides audit detection
 	ruleMgr interface {
@@ -73,7 +74,7 @@ func (w *dataPathWrapper) Tag() string {
 	return w.tag
 }
 
-func (w *dataPathWrapper) Dispatch(ctx context.Context, link *transport.Link) {
+func (w *dataPathWrapper) Dispatch(ctx context.Context, link *buf.Link) {
 	// Force userland path to keep stats/limit in effect
 	if sess := session.InboundFromContext(ctx); sess != nil {
 		sess.CanSpliceCopy = 3
@@ -140,28 +141,13 @@ func (c *Controller) removeOutbound(tag string) error {
 }
 
 func (c *Controller) addInbound(config *core.InboundHandlerConfig) error {
-	rawHandler, err := core.CreateObject(c.server, config)
-	if err != nil {
-		return err
-	}
-	handler, ok := rawHandler.(inbound.Handler)
-	if !ok {
-		return fmt.Errorf("not an InboundHandler: %s", err)
-	}
-	if err := c.ibm.AddHandler(context.Background(), handler); err != nil {
-		return err
-	}
-	return nil
+	return core.AddInboundHandler(c.server, config)
 }
 
 func (c *Controller) addOutbound(config *core.OutboundHandlerConfig) error {
-	rawHandler, err := core.CreateObject(c.server, config)
+	handler, err := proxymanout.NewHandler(c.server.Ctx, config, c.pm, c.stm, core.NewOutboundProxy)
 	if err != nil {
 		return err
-	}
-	handler, ok := rawHandler.(outbound.Handler)
-	if !ok {
-		return fmt.Errorf("not an InboundHandler: %s", err)
 	}
 	wrapper := &dataPathWrapper{
 		Handler: handler,
@@ -173,8 +159,8 @@ func (c *Controller) addOutbound(config *core.OutboundHandlerConfig) error {
 		obm:     c.obm,
 	}
 	log.Infof("Adding outbound handler: configTag=%s handlerTag=%s wrapperTag=%s controllerTag=%s", config.Tag, handler.Tag(), wrapper.Tag(), c.Tag)
-	if err := c.obm.AddHandler(context.Background(), wrapper); err != nil {
-		return err
+	if err := c.obm.AddHandler(c.server.Ctx, wrapper); err != nil {
+		return errors.Join(err, wrapper.Close())
 	}
 	return nil
 }
@@ -184,12 +170,7 @@ func (c *Controller) addUsers(users []*protocol.User, tag string) error {
 	if err != nil {
 		return fmt.Errorf("no such inbound tag: %s", err)
 	}
-	inboundInstance, ok := handler.(proxy.GetInbound)
-	if !ok {
-		return fmt.Errorf("handler %s has not implemented proxy.GetInbound", tag)
-	}
-
-	userManager, ok := inboundInstance.GetInbound().(proxy.UserManager)
+	userManager, ok := handler.Proxy.(proxy.UserManager)
 	if !ok {
 		return fmt.Errorf("handler %s has not implemented proxy.UserManager", tag)
 	}
@@ -223,14 +204,9 @@ func (c *Controller) removeUsers(users []string, tag string) error {
 	if err != nil {
 		return fmt.Errorf("no such inbound tag: %s", err)
 	}
-	inboundInstance, ok := handler.(proxy.GetInbound)
+	userManager, ok := handler.Proxy.(proxy.UserManager)
 	if !ok {
-		return fmt.Errorf("handler %s is not implement proxy.GetInbound", tag)
-	}
-
-	userManager, ok := inboundInstance.GetInbound().(proxy.UserManager)
-	if !ok {
-		return fmt.Errorf("handler %s is not implement proxy.UserManager", err)
+		return fmt.Errorf("handler %s has not implemented proxy.UserManager", tag)
 	}
 	for _, email := range users {
 		if userManager.GetUser(context.Background(), email) == nil {

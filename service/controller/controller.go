@@ -8,13 +8,13 @@ import (
 	"time"
 
 	log "github.com/sirupsen/logrus"
+	"github.com/xtls/xray-core/app/outbound"
+	"github.com/xtls/xray-core/app/policy"
+	"github.com/xtls/xray-core/app/proxyman/inbound"
+	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/common/protocol"
 	"github.com/xtls/xray-core/common/task"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/inbound"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/features/stats"
 
 	"github.com/Mtoly/XrayRP/api"
 	"github.com/Mtoly/XrayRP/app/mydispatcher"
@@ -42,10 +42,10 @@ type Controller struct {
 	limitedUsers map[api.UserInfo]LimitInfo
 	warnedUsers  map[api.UserInfo]int
 	panelType    string
-	ibm          inbound.Manager
+	ibm          *inbound.Manager
 	obm          outbound.Manager
-	stm          stats.Manager
-	pm           policy.Manager
+	stm          *stats.Instance
+	pm           *policy.Instance
 	dispatcher   *mydispatcher.DefaultDispatcher
 	startAt      time.Time
 	logger       *log.Entry
@@ -58,47 +58,26 @@ type periodicTask struct {
 
 // New return a Controller service with default parameters.
 func New(server *core.Instance, api api.API, config *Config, panelType string) *Controller {
+	return NewWithDispatcher(server, api, config, panelType, mydispatcher.New(server))
+}
+
+// NewWithDispatcher shares node limits and rules across controllers on one core.
+func NewWithDispatcher(server *core.Instance, api api.API, config *Config, panelType string, d *mydispatcher.DefaultDispatcher) *Controller {
 	logger := log.NewEntry(log.StandardLogger()).WithFields(log.Fields{
 		"Host": api.Describe().APIHost,
 		"Type": api.Describe().NodeType,
 		"ID":   api.Describe().NodeID,
 	})
-	ibmRaw := server.GetFeature(inbound.ManagerType())
-	ibmTyped, ok := ibmRaw.(inbound.Manager)
-	if !ok {
-		logger.Panicf("failed to get inbound.Manager feature, got %T", ibmRaw)
-	}
-	obmRaw := server.GetFeature(outbound.ManagerType())
-	obmTyped, ok := obmRaw.(outbound.Manager)
-	if !ok {
-		logger.Panicf("failed to get outbound.Manager feature, got %T", obmRaw)
-	}
-	stmRaw := server.GetFeature(stats.ManagerType())
-	stmTyped, ok := stmRaw.(stats.Manager)
-	if !ok {
-		logger.Panicf("failed to get stats.Manager feature, got %T", stmRaw)
-	}
-	pmRaw := server.GetFeature(policy.ManagerType())
-	pmTyped, ok := pmRaw.(policy.Manager)
-	if !ok {
-		logger.Panicf("failed to get policy.Manager feature, got %T", pmRaw)
-	}
-	dispRaw := server.GetFeature(mydispatcher.Type())
-	dispTyped, ok := dispRaw.(*mydispatcher.DefaultDispatcher)
-	if !ok {
-		logger.Panicf("failed to get mydispatcher.DefaultDispatcher feature, got %T", dispRaw)
-	}
-
 	controller := &Controller{
 		server:     server,
 		config:     config,
 		apiClient:  api,
 		panelType:  panelType,
-		ibm:        ibmTyped,
-		obm:        obmTyped,
-		stm:        stmTyped,
-		pm:         pmTyped,
-		dispatcher: dispTyped,
+		ibm:        server.Inbound,
+		obm:        server.Outbound,
+		stm:        server.Stats,
+		pm:         server.Policy,
+		dispatcher: d,
 		startAt:    time.Now(),
 		logger:     logger,
 	}
