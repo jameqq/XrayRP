@@ -36,7 +36,7 @@ jobs:
       - name: Set up Go for binary metadata verification
         uses: actions/setup-go@v6
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.5"
           cache: false
       - name: Install Skopeo
         run: sudo apt-get update && sudo apt-get install -y skopeo
@@ -58,10 +58,18 @@ jobs:
           docker cp "$container:/usr/local/bin/XrayR" /tmp/XrayR
           docker rm "$container"
           go version -m /tmp/XrayR | tee /tmp/xrayrp-buildinfo
-          grep -F 'v1.260327.1-0.20261222153708-cb0b20ee851d' /tmp/xrayrp-buildinfo
-          grep -F 'v0.0.0-20261108101329-4bb46b2afd8b' /tmp/xrayrp-buildinfo
-          grep -F 'github.com/sagernet/sing-box' /tmp/xrayrp-buildinfo | grep -F 'v1.14.4'
-          grep -F 'github.com/apernet/hysteria/core/v2' /tmp/xrayrp-buildinfo | grep -F 'v2.13.0'
+          grep -Fx "/tmp/XrayR: go1.27.5" /tmp/xrayrp-buildinfo
+          awk '$1 == "dep" {print $2, $3}' /tmp/xrayrp-buildinfo > /tmp/xrayrp-deps
+          grep -Fx 'github.com/xtls/xray-core v1.260327.1-0.20261222153708-cb0b20ee851d' /tmp/xrayrp-deps
+          grep -Fx 'github.com/xtls/reality v0.0.0-20261108101329-4bb46b2afd8b' /tmp/xrayrp-deps
+          grep -Fx 'github.com/apernet/hysteria/core/v2 v2.14.1' /tmp/xrayrp-deps
+          grep -Fx 'github.com/apernet/hysteria/extras/v2 v2.14.1' /tmp/xrayrp-deps
+          grep -Fx 'github.com/apernet/quic-go v0.65.1-0.20261109005002-2895f039137a' /tmp/xrayrp-deps
+          grep -Fx 'github.com/sagernet/sing-box v1.14.11' /tmp/xrayrp-deps
+          grep -Fx 'github.com/sagernet/sing v0.9.7-0.20261215065025-7151e5119da6' /tmp/xrayrp-deps
+          grep -Fx 'github.com/sagernet/sing-tun v0.9.7-0.20261215065133-72d5a0b1f096' /tmp/xrayrp-deps
+          grep -Fx 'github.com/sagernet/quic-go v0.61.0-sing-box-mod.16' /tmp/xrayrp-deps
+          grep -Fx 'github.com/anytls/sing-anytls v0.0.13' /tmp/xrayrp-deps
           docker run --rm --entrypoint XrayR "$image" version
       - name: Copy verified multi-architecture image to Docker Hub
         env:
