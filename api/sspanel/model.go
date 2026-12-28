@@ -1,6 +1,10 @@
 package sspanel
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/Mtoly/XrayRP/api"
+)
 
 // NodeInfoResponse is the response of node
 type NodeInfoResponse struct {
@@ -103,8 +107,9 @@ type PostData struct {
 
 // SystemLoad is the data structure of system load
 type SystemLoad struct {
-	Uptime string `json:"uptime"`
-	Load   string `json:"load"`
+	Naive  *api.NaiveMetrics `json:"naive,omitempty"`
+	Uptime string            `json:"uptime"`
+	Load   string            `json:"load"`
 }
 
 // OnlineUser is the data structure of online user

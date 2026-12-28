@@ -17,6 +17,7 @@ import (
 )
 
 type connCounter struct {
+	protocol int
 	net.Conn
 	svc     *AnyTLSService
 	user    string
@@ -25,13 +26,23 @@ type connCounter struct {
 	host    string
 }
 
+// Transport totals are diagnostic only. The user ledger receives each byte once.
+func (c *connCounter) count(up, down int64) {
+	c.svc.addTraffic(c.user, up, down)
+	switch c.protocol {
+	case 2:
+		c.svc.naiveH2.Add(uint64(up + down))
+	case 3:
+		c.svc.naiveH3.Add(uint64(up + down))
+	}
+}
 func (c *connCounter) Read(p []byte) (int, error) {
 	if c.blocked {
 		return 0, io.EOF
 	}
 	n, err := c.Conn.Read(p)
 	if n > 0 && c.svc != nil {
-		c.svc.addTraffic(c.user, int64(n), 0)
+		c.count(int64(n), 0)
 		// Re-add IP to onlineIPs on every traffic event
 		// This ensures active connections are tracked even after collectUsage() clears the maps
 		c.svc.updateOnlineIP(c.user, c.Conn.RemoteAddr())
@@ -48,7 +59,7 @@ func (c *connCounter) Write(p []byte) (int, error) {
 	}
 	n, err := c.Conn.Write(p)
 	if n > 0 && c.svc != nil {
-		c.svc.addTraffic(c.user, 0, int64(n))
+		c.count(0, int64(n))
 		// Re-add IP to onlineIPs on every traffic event
 		// This ensures active connections are tracked even after collectUsage() clears the maps
 		c.svc.updateOnlineIP(c.user, c.Conn.RemoteAddr())
@@ -164,7 +175,7 @@ var _ adapter.ConnectionTracker = (*anyTLSTracker)(nil)
 
 func (t *anyTLSTracker) ModeList() []string { return nil }
 
-func (t *anyTLSTracker) RoutedConnection(_ context.Context, conn net.Conn, m adapter.InboundContext, _ adapter.Rule, _ adapter.Outbound) net.Conn {
+func (t *anyTLSTracker) RoutedConnection(ctx context.Context, conn net.Conn, m adapter.InboundContext, _ adapter.Rule, _ adapter.Outbound) net.Conn {
 	if t.svc == nil {
 		return conn
 	}
@@ -241,6 +252,7 @@ func (t *anyTLSTracker) RoutedConnection(_ context.Context, conn net.Conn, m ada
 
 	c := &connCounter{Conn: conn, svc: t.svc, user: m.User, host: remote}
 	if t.svc.naive {
+		c.protocol, _ = ctx.Value(naiveProtocol{}).(int)
 		t.svc.mu.Lock()
 		_, allowed := t.svc.users[m.User]
 		if allowed {

@@ -277,7 +277,7 @@ func (s *AnyTLSService) takeSample(includeOnline bool) ([]api.UserTraffic, []api
 		}
 	}
 
-	// Naive tracks the lifetime of each HTTP/2 stream, including idle streams.
+	// Naive tracks the lifetime of each HTTP/2 or HTTP/3 stream, including idle streams.
 	if s.naive {
 		return uts, online, snapshot
 	}
@@ -335,7 +335,11 @@ func (s *AnyTLSService) userMonitor() error {
 	if statusErr != nil {
 		s.logger.Print(statusErr)
 	} else {
-		if err := s.apiClient.ReportNodeStatus(&api.NodeStatus{CPU: CPU, Mem: Mem, Disk: Disk, Uptime: Uptime}); err != nil {
+		status := &api.NodeStatus{CPU: CPU, Mem: Mem, Disk: Disk, Uptime: Uptime}
+		if s.naive {
+			status.Naive = &api.NaiveMetrics{H2: s.naiveH2.Load(), H3: s.naiveH3.Load(), Expires: s.naiveExpires.Load()}
+		}
+		if err := s.apiClient.ReportNodeStatus(status); err != nil {
 			s.logger.Print(err)
 		}
 	}

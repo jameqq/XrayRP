@@ -2,6 +2,7 @@ package anytls
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	box "github.com/sagernet/sing-box"
@@ -34,16 +35,18 @@ type AnyTLSService struct {
 
 	rules *rule.Manager
 
-	mu           sync.RWMutex
-	users        map[string]userRecord           // authKey -> user
-	traffic      map[string]*userTraffic         // authKey -> counters
-	onlineIPs    map[string]map[string]struct{}  // authKey -> set of IPs
-	ipLastActive map[string]map[string]time.Time // authKey -> ip -> last active time
-	authDirty    bool
-	naive        bool
-	activeNaive  map[*connCounter]struct{}
-	authUsers    []option.AnyTLSUser      // users for sing-anytls authentication
-	rateLimiters map[string]*rate.Limiter // authKey -> per-user speed limiter
+	mu               sync.RWMutex
+	users            map[string]userRecord           // authKey -> user
+	traffic          map[string]*userTraffic         // authKey -> counters
+	onlineIPs        map[string]map[string]struct{}  // authKey -> set of IPs
+	ipLastActive     map[string]map[string]time.Time // authKey -> ip -> last active time
+	authDirty        bool
+	naive            bool
+	naiveH2, naiveH3 atomic.Uint64
+	naiveExpires     atomic.Int64
+	activeNaive      map[*connCounter]struct{}
+	authUsers        []option.AnyTLSUser      // users for sing-anytls authentication
+	rateLimiters     map[string]*rate.Limiter // authKey -> per-user speed limiter
 
 	// reloadMu prevents concurrent rebuilds of the underlying sing-box
 	// instance when node configuration or certificates change.

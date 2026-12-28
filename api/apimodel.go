@@ -29,7 +29,14 @@ type Config struct {
 }
 
 // NodeStatus Node status
+type NaiveMetrics struct {
+	H2      uint64 `json:"h2"`
+	H3      uint64 `json:"h3"`
+	Expires int64  `json:"expires"`
+}
+
 type NodeStatus struct {
+	Naive  *NaiveMetrics
 	CPU    float64
 	Mem    float64
 	Disk   float64

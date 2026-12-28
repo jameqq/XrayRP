@@ -227,6 +227,16 @@ func (c *APIClient) GetNodeInfo() (nodeInfo *api.NodeInfo, err error) {
 		nodeInfo, err = c.ParseAnyTLSNodeResponse(nodeInfoResponse)
 		if err == nil {
 			nodeInfo.NodeType = "NaiveProxy"
+			switch params["transport"] {
+			case "", "h2":
+				nodeInfo.TransportProtocol = "tcp"
+			case "h3":
+				nodeInfo.TransportProtocol = "udp"
+			case "dual":
+				nodeInfo.TransportProtocol = "tcp\nudp"
+			default:
+				return nil, errors.New("invalid NaiveProxy transport (h2, h3, dual)")
+			}
 			nodeInfo.AnyTLSConfig = nil
 			nodeInfo.SNI = params["sni"]
 		}
@@ -364,6 +374,7 @@ func (c *APIClient) GetUserList() (UserList *[]api.UserInfo, err error) {
 func (c *APIClient) ReportNodeStatus(nodeStatus *api.NodeStatus) (err error) {
 	path := fmt.Sprintf("/mod_mu/nodes/%d/info", c.NodeID)
 	systemLoad := SystemLoad{
+		Naive:  nodeStatus.Naive,
 		Uptime: strconv.FormatUint(nodeStatus.Uptime, 10),
 		Load:   fmt.Sprintf("%.2f %.2f %.2f", nodeStatus.CPU/100, nodeStatus.Mem/100, nodeStatus.Disk/100),
 	}

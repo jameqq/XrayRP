@@ -85,7 +85,7 @@ func (s *AnyTLSService) buildSingBox() (*box.Box, string, error) {
 		},
 	}
 	if s.naive {
-		opts.Inbounds[0] = option.Inbound{Type: "metron-naive", Tag: s.inboundTag, Options: &option.NaiveInboundOptions{ListenOptions: listen, Users: naiveAccounts(users), InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{TLS: tlsOpt}}}
+		opts.Inbounds[0] = option.Inbound{Type: "metron-naive", Tag: s.inboundTag, Options: &option.NaiveInboundOptions{Network: option.NetworkList(s.nodeInfo.TransportProtocol), ListenOptions: listen, Users: naiveAccounts(users), InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{TLS: tlsOpt}}}
 	}
 	opts.Outbounds = []option.Outbound{
 		{
@@ -100,6 +100,11 @@ func (s *AnyTLSService) buildSingBox() (*box.Box, string, error) {
 		return nil, "", err
 	}
 
+	if s.naive {
+		if i, ok := boxInstance.Inbound().Get(s.inboundTag); ok {
+			s.naiveExpires.Store(i.(*naiveListener).expires)
+		}
+	}
 	tracker := &anyTLSTracker{svc: s}
 	boxInstance.Router().AppendTracker(tracker)
 

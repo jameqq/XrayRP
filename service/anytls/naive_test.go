@@ -44,3 +44,28 @@ func TestNaiveRotation(t *testing.T) {
 		t.Fatal("duplicate or stale counters")
 	}
 }
+
+func TestNaiveSharedAccounting(t *testing.T) {
+	s := New(naiveAPI{}, nil)
+	s.syncUsers(&[]api.UserInfo{{UID: 42, UUID: "a", DeviceLimit: 1}})
+	k := s.authUsers[0].Name
+	for _, v := range []int{2, 3} {
+		if !s.allowConnection(k, "192.0.2.1") {
+			t.Fatal("one device on two transports")
+		}
+		c := connCounter{svc: s, user: k, protocol: v}
+		c.count(int64(v), 10)
+	}
+	if s.allowConnection(k, "192.0.2.2") {
+		t.Fatal("device limit")
+	}
+	rows, _, snap := s.collectUsage()
+	if len(rows) != 1 || rows[0].Upload != 5 || rows[0].Download != 20 {
+		t.Fatal("double billing")
+	}
+	s.restoreTraffic(snap)
+	s.collectUsage()
+	if s.naiveH2.Load() != 12 || s.naiveH3.Load() != 13 {
+		t.Fatal("telemetry changed on retry")
+	}
+}

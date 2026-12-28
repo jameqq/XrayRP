@@ -5,7 +5,9 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sagernet/quic-go/http3"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/inbound"
 	"github.com/sagernet/sing-box/log"
@@ -33,6 +36,8 @@ func naiveUser(uuid string) option.AnyTLSUser {
 // Keep the TLS listener alive when the panel rotates credentials. Sing-box
 // handles CONNECT, authentication, padding, routing and connection accounting.
 type naiveListener struct {
+	network option.NetworkList
+	expires int64
 	inbound.Adapter
 	ctx     context.Context
 	router  adapter.Router
@@ -47,7 +52,11 @@ func newNaiveListener(ctx context.Context, r adapter.Router, l log.ContextLogger
 	if err != nil {
 		return nil, err
 	}
-	n := &naiveListener{Adapter: inbound.NewAdapter("naive", tag), ctx: ctx, router: r, logger: l, cert: cert, address: net.JoinHostPort(netip.Addr(*o.Listen).String(), fmt.Sprint(o.ListenPort))}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		return nil, err
+	}
+	n := &naiveListener{expires: leaf.NotAfter.Unix(), network: o.Network, Adapter: inbound.NewAdapter("naive", tag), ctx: ctx, router: r, logger: l, cert: cert, address: net.JoinHostPort(netip.Addr(*o.Listen).String(), fmt.Sprint(o.ListenPort))}
 	return n, n.replaceUsers(o.Users)
 }
 func (n *naiveListener) replaceUsers(users []auth.User) error {
@@ -73,6 +82,23 @@ func (n *naiveListener) Start(stage adapter.StartStage, scope *adapter.Scope) er
 	if stage != adapter.StartStateStart {
 		return nil
 	}
+	if n.network == "udp" || n.network == "tcp\nudp" {
+		udp, err := net.ListenPacket("udp", n.address)
+		if err != nil {
+			return fmt.Errorf("NaiveProxy HTTP/3 listen: %w", err)
+		}
+		srv := &http3.Server{Handler: n, IdleTimeout: 2 * time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{n.cert}}}
+		scope.Add(udp.Close)
+		scope.Add(srv.Close)
+		go func() {
+			if err := srv.Serve(udp); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+				n.logger.Error(err)
+			}
+		}()
+	}
+	if n.network == "udp" {
+		return nil
+	}
 	ln, err := net.Listen("tcp", n.address)
 	if err != nil {
 		return err
@@ -88,7 +114,7 @@ func (n *naiveListener) Start(stage adapter.StartStage, scope *adapter.Scope) er
 }
 func (n *naiveListener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := n.handler.Load()
-	if h == nil || r.ProtoMajor != 2 || r.Method != http.MethodConnect {
+	if h == nil || (r.ProtoMajor != 2 && r.ProtoMajor != 3) || r.Method != http.MethodConnect {
 		http.NotFound(w, r)
 		return
 	}
@@ -96,8 +122,11 @@ func (n *naiveListener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, k := range []string{"Forwarded", "X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"} {
 		r.Header.Del(k)
 	}
-	h.ServeHTTP(w, r)
+	h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), naiveProtocol{}, r.ProtoMajor)))
 }
+
+type naiveProtocol struct{}
+
 func (s *AnyTLSService) refreshNaive() error {
 	if s.box == nil {
 		return fmt.Errorf("NaiveProxy not running")
