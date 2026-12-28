@@ -215,7 +215,22 @@ func (c *APIClient) GetNodeInfo() (nodeInfo *api.NodeInfo, err error) {
 		isExpired = true
 	}
 
-	if c.DisableCustomConfig || isExpired {
+	naive := strings.EqualFold(c.NodeType, "NaiveProxy") || strings.EqualFold(c.NodeType, "Naive")
+	if naive != (nodeInfoResponse.Sort == 19) {
+		return nil, errors.New("SSPanel NaiveProxy requires matching NodeType and sort 19")
+	}
+	if naive {
+		host, params := parseServerSpec(nodeInfoResponse.RawServerString)
+		if params["port"] == "" {
+			nodeInfoResponse.RawServerString = host + ";port=443"
+		}
+		nodeInfo, err = c.ParseAnyTLSNodeResponse(nodeInfoResponse)
+		if err == nil {
+			nodeInfo.NodeType = "NaiveProxy"
+			nodeInfo.AnyTLSConfig = nil
+			nodeInfo.SNI = params["sni"]
+		}
+	} else if c.DisableCustomConfig || isExpired {
 		if isExpired {
 			log.Print("The panel version is expired, it is recommended to update immediately")
 		}

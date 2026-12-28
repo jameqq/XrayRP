@@ -6,6 +6,7 @@ import (
 	"net/netip"
 
 	box "github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/adapter/inbound"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/json/badoption"
@@ -33,7 +34,11 @@ func (s *AnyTLSService) buildSingBox() (*box.Box, string, error) {
 	}
 
 	ctx := context.Background()
-	ctx = box.Context(ctx, include.InboundRegistry(), include.OutboundRegistry(), include.EndpointRegistry(), include.DNSTransportRegistry(), include.ServiceRegistry(), include.CertificateProviderRegistry())
+	registry := include.InboundRegistry()
+	if s.naive {
+		inbound.Register(registry, "metron-naive", newNaiveListener)
+	}
+	ctx = box.Context(ctx, registry, include.OutboundRegistry(), include.EndpointRegistry(), include.DNSTransportRegistry(), include.ServiceRegistry(), include.CertificateProviderRegistry())
 
 	opts := option.Options{
 		Log: &option.LogOptions{
@@ -78,6 +83,9 @@ func (s *AnyTLSService) buildSingBox() (*box.Box, string, error) {
 			Tag:     s.inboundTag,
 			Options: inOpts,
 		},
+	}
+	if s.naive {
+		opts.Inbounds[0] = option.Inbound{Type: "metron-naive", Tag: s.inboundTag, Options: &option.NaiveInboundOptions{ListenOptions: listen, Users: naiveAccounts(users), InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{TLS: tlsOpt}}}
 	}
 	opts.Outbounds = []option.Outbound{
 		{

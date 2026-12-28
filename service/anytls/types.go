@@ -40,6 +40,8 @@ type AnyTLSService struct {
 	onlineIPs    map[string]map[string]struct{}  // authKey -> set of IPs
 	ipLastActive map[string]map[string]time.Time // authKey -> ip -> last active time
 	authDirty    bool
+	naive        bool
+	activeNaive  map[*connCounter]struct{}
 	authUsers    []option.AnyTLSUser      // users for sing-anytls authentication
 	rateLimiters map[string]*rate.Limiter // authKey -> per-user speed limiter
 
@@ -56,6 +58,7 @@ type userRecord struct {
 }
 
 type userTraffic struct {
+	UID      int
 	Upload   int64
 	Download int64
 }

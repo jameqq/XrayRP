@@ -35,6 +35,14 @@ func (s *AnyTLSService) syncUsers(userInfo *[]api.UserInfo) {
 
 	for _, u := range *userInfo {
 		keys := []string{u.UUID, u.Passwd}
+		if s.naive {
+			if u.UUID == "" || u.UID <= 0 {
+				continue
+			}
+			cred := naiveUser(u.UUID)
+			authUsers = append(authUsers, cred)
+			keys = []string{cred.Name}
+		}
 		rec := userRecord{
 			UID:         u.UID,
 			Email:       u.Email,
@@ -73,10 +81,13 @@ func (s *AnyTLSService) syncUsers(userInfo *[]api.UserInfo) {
 				newRateLimiters[k] = limiter
 			}
 			if _, ok := s.traffic[k]; !ok {
-				s.traffic[k] = &userTraffic{}
+				s.traffic[k] = &userTraffic{UID: u.UID}
 			}
 		}
 
+		if s.naive {
+			continue
+		}
 		if u.UUID != "" {
 			authUsers = append(authUsers, option.AnyTLSUser{
 				Name:     u.UUID,
@@ -227,15 +238,19 @@ func (s *AnyTLSService) takeSample(includeOnline bool) ([]api.UserTraffic, []api
 	for uuid, t := range s.traffic {
 		user, ok := s.users[uuid]
 		if !ok {
-			continue
+			if !s.naive || t.UID == 0 {
+				continue
+			}
+			// Retain bytes accrued between the last sample and UUID rotation.
+			user.UID = t.UID
+			if t.Upload == 0 && t.Download == 0 {
+				delete(s.traffic, uuid)
+			}
 		}
 		if t.Upload == 0 && t.Download == 0 {
 			continue
 		}
-		snapshot[uuid] = userTraffic{
-			Upload:   t.Upload,
-			Download: t.Download,
-		}
+		snapshot[uuid] = *t
 		uts = append(uts, api.UserTraffic{
 			UID:      user.UID,
 			Email:    user.Email,
@@ -262,6 +277,10 @@ func (s *AnyTLSService) takeSample(includeOnline bool) ([]api.UserTraffic, []api
 		}
 	}
 
+	// Naive tracks the lifetime of each HTTP/2 stream, including idle streams.
+	if s.naive {
+		return uts, online, snapshot
+	}
 	// Clear online IPs and last active tracking after collection
 	// This prevents zombie connections from accumulating over time
 	// Similar to limiter.GetOnlineDevice() which calls inboundInfo.UserOnlineIP.Delete(email)
@@ -283,7 +302,7 @@ func (s *AnyTLSService) restoreTraffic(snapshot map[string]userTraffic) {
 	for uuid, snap := range snapshot {
 		counter, ok := s.traffic[uuid]
 		if !ok || counter == nil {
-			counter = &userTraffic{}
+			counter = &userTraffic{UID: snap.UID}
 			s.traffic[uuid] = counter
 		}
 		counter.Upload += snap.Upload
@@ -339,7 +358,13 @@ func (s *AnyTLSService) userMonitor() error {
 		}
 	}
 	if s.authDirty {
-		if err := s.reloadNode(s.nodeInfo); err != nil {
+		var applyErr error
+		if s.naive && s.box != nil {
+			applyErr = s.refreshNaive()
+		} else {
+			applyErr = s.reloadNode(s.nodeInfo)
+		}
+		if err := applyErr; err != nil {
 			s.logger.Print(err)
 		} else {
 			s.authDirty = false
@@ -406,7 +431,7 @@ func (s *AnyTLSService) nodeMonitor() error {
 		return nil
 	}
 
-	if nodeInfo == nil || nodeInfo.NodeType != "AnyTLS" {
+	if nodeInfo == nil || !s.supports(nodeInfo.NodeType) {
 		if s.logger != nil {
 			if nodeInfo == nil {
 				s.logger.Warn("AnyTLS node monitor: unexpected node info: <nil>")

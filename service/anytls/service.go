@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -25,6 +26,8 @@ func New(apiClient api.API, cfg *controller.Config) *AnyTLSService {
 	})
 	return &AnyTLSService{
 		apiClient:    apiClient,
+		naive:        strings.EqualFold(clientInfo.NodeType, "NaiveProxy") || strings.EqualFold(clientInfo.NodeType, "Naive"),
+		activeNaive:  make(map[*connCounter]struct{}),
 		config:       cfg,
 		logger:       logger,
 		rules:        rule.New(),
@@ -35,6 +38,13 @@ func New(apiClient api.API, cfg *controller.Config) *AnyTLSService {
 	}
 }
 
+func (s *AnyTLSService) supports(kind string) bool {
+	if s.naive {
+		return kind == "NaiveProxy"
+	}
+	return kind == "AnyTLS"
+}
+
 func (s *AnyTLSService) Start() error {
 	s.clientInfo = s.apiClient.Describe()
 
@@ -42,16 +52,16 @@ func (s *AnyTLSService) Start() error {
 	if err != nil {
 		return err
 	}
-	if nodeInfo == nil || nodeInfo.NodeType != "AnyTLS" {
-		return fmt.Errorf("AnyTLSService can only be used with AnyTLS node, got %v", nodeInfo)
+	if nodeInfo == nil || !s.supports(nodeInfo.NodeType) {
+		return fmt.Errorf("unexpected node type for %s", s.clientInfo.NodeType)
 	}
 	if nodeInfo.Port == 0 {
 		return errors.New("server port must > 0")
 	}
 	if s.config == nil || s.config.CertConfig == nil {
-		return errors.New("CertConfig is required for AnyTLS")
+		return fmt.Errorf("CertConfig is required for %s", nodeInfo.NodeType)
 	}
-	if nodeInfo.AnyTLSConfig == nil {
+	if !s.naive && nodeInfo.AnyTLSConfig == nil {
 		nodeInfo.AnyTLSConfig = &api.AnyTLSConfig{}
 	}
 
@@ -125,7 +135,7 @@ func (s *AnyTLSService) Start() error {
 		go t.Start()
 	}
 
-	s.logger.Infof("AnyTLS node started on %s:%d (sing-box %s)", s.config.ListenIP, s.nodeInfo.Port, getSingBoxVersion())
+	s.logger.Infof("%s node started on %s:%d (sing-box %s)", nodeInfo.NodeType, s.config.ListenIP, s.nodeInfo.Port, getSingBoxVersion())
 	return nil
 }
 
@@ -152,16 +162,16 @@ func (s *AnyTLSService) reloadNode(nodeInfo *api.NodeInfo) error {
 	if nodeInfo == nil {
 		return nil
 	}
-	if nodeInfo.NodeType != "AnyTLS" {
+	if !s.supports(nodeInfo.NodeType) {
 		return fmt.Errorf("AnyTLSService reloadNode: unexpected node type %s", nodeInfo.NodeType)
 	}
 	if nodeInfo.Port == 0 {
 		return errors.New("server port must > 0")
 	}
 	if s.config == nil || s.config.CertConfig == nil {
-		return errors.New("CertConfig is required for AnyTLS")
+		return fmt.Errorf("CertConfig is required for %s", nodeInfo.NodeType)
 	}
-	if nodeInfo.AnyTLSConfig == nil {
+	if !s.naive && nodeInfo.AnyTLSConfig == nil {
 		nodeInfo.AnyTLSConfig = &api.AnyTLSConfig{}
 	}
 
@@ -225,7 +235,7 @@ func (s *AnyTLSService) reloadNode(nodeInfo *api.NodeInfo) error {
 		return err
 	}
 
-	s.logger.Infof("AnyTLS node reloaded on %s:%d", s.config.ListenIP, s.nodeInfo.Port)
+	s.logger.Infof("%s node reloaded on %s:%d", nodeInfo.NodeType, s.config.ListenIP, s.nodeInfo.Port)
 	return nil
 }
 

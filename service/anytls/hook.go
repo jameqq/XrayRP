@@ -22,6 +22,7 @@ type connCounter struct {
 	user    string
 	blocked bool
 	limiter *rate.Limiter
+	host    string
 }
 
 func (c *connCounter) Read(p []byte) (int, error) {
@@ -72,6 +73,16 @@ func (c *connCounter) Close() error {
 		}
 
 		c.svc.mu.Lock()
+		if c.svc.naive {
+			delete(c.svc.activeNaive, c)
+			host = c.host
+			for other := range c.svc.activeNaive {
+				if other.user == c.user && other.host == host {
+					c.svc.mu.Unlock()
+					return c.Conn.Close()
+				}
+			}
+		}
 		if ips, ok := c.svc.onlineIPs[c.user]; ok && host != "" {
 			delete(ips, host)
 			if len(ips) == 0 {
@@ -158,6 +169,9 @@ func (t *anyTLSTracker) RoutedConnection(_ context.Context, conn net.Conn, m ada
 		return conn
 	}
 	if m.User == "" {
+		if t.svc.naive {
+			_ = conn.Close()
+		}
 		return conn
 	}
 
@@ -225,14 +239,35 @@ func (t *anyTLSTracker) RoutedConnection(_ context.Context, conn net.Conn, m ada
 		return &connCounter{Conn: conn, svc: t.svc, user: m.User, blocked: true}
 	}
 
-	return &connCounter{Conn: conn, svc: t.svc, user: m.User}
+	c := &connCounter{Conn: conn, svc: t.svc, user: m.User, host: remote}
+	if t.svc.naive {
+		t.svc.mu.Lock()
+		_, allowed := t.svc.users[m.User]
+		if allowed {
+			t.svc.activeNaive[c] = struct{}{}
+			c.limiter = t.svc.rateLimiters[m.User]
+		}
+		t.svc.mu.Unlock()
+		if !allowed {
+			c.blocked = true
+			_ = conn.Close()
+		}
+	}
+	return c
 }
 
 func (t *anyTLSTracker) RoutedPacketConnection(_ context.Context, conn N.PacketConn, m adapter.InboundContext, _ adapter.Rule, _ adapter.Outbound) N.PacketConn {
+	if t.svc != nil && t.svc.naive {
+		_ = conn.Close()
+		return &packetConnCounter{PacketConn: conn, blocked: true}
+	}
 	if t.svc == nil {
 		return conn
 	}
 	if m.User == "" {
+		if t.svc.naive {
+			_ = conn.Close()
+		}
 		return conn
 	}
 
