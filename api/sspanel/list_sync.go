@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Mtoly/XrayRP/common/versioninfo"
 	"github.com/go-resty/resty/v2"
 	"os"
 	"path/filepath"
@@ -36,13 +37,19 @@ func mergeList(previous []UserResponse, base string, raw json.RawMessage) ([]Use
 	for _, v := range previous {
 		users[v.ID] = v
 	}
+	touched := make(map[int]bool, len(d.Removed)+len(d.Changed))
 	for _, id := range d.Removed {
+		if id < 1 || touched[id] {
+			return nil, errors.New("invalid removal")
+		}
+		touched[id] = true
 		delete(users, id)
 	}
 	for _, v := range d.Changed {
-		if v.ID < 1 {
-			return nil, errors.New("invalid user id")
+		if v.ID < 1 || touched[v.ID] {
+			return nil, errors.New("invalid or conflicting user id")
 		}
+		touched[v.ID] = true
 		users[v.ID] = v
 	}
 	rows := make([]UserResponse, 0, len(users))
@@ -61,13 +68,13 @@ func (c *APIClient) UsersApplied() {
 }
 
 func (c *APIClient) listRequest() *resty.Request {
-	r := c.client.R().SetHeader("X-List-Sync", "1").SetHeader("X-Backend-Version", "9.12.29")
+	r := c.client.R().SetHeader("X-List-Sync", "1").SetHeader("X-Backend-Version", versioninfo.Version)
 	if c.list.applied != "" {
 		r.SetHeader("X-List-Applied", c.list.applied)
 	}
-	if !c.list.lastFull.IsZero() && time.Since(c.list.lastFull) < 15*time.Minute {
-		r.SetHeader("If-None-Match", c.validator("users"))
-		if c.list.revision != "" && c.validator("users") != "" {
+	if tag := c.validator("users"); tag != "" && !c.list.lastFull.IsZero() && time.Since(c.list.lastFull) < 15*time.Minute {
+		r.SetHeader("If-None-Match", tag)
+		if c.list.revision != "" {
 			r.SetHeader("X-List-Base", c.list.revision)
 		}
 	}

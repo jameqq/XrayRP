@@ -65,12 +65,16 @@ jobs:
           grep -Fx 'github.com/apernet/hysteria/core/v2 v2.14.1' /tmp/xrayrp-deps
           grep -Fx 'github.com/apernet/hysteria/extras/v2 v2.14.1' /tmp/xrayrp-deps
           grep -Fx 'github.com/apernet/quic-go v0.65.1-0.20261109005002-2895f039137a' /tmp/xrayrp-deps
-          grep -Fx 'github.com/sagernet/sing-box v1.14.11' /tmp/xrayrp-deps
+          grep -Fx 'github.com/sagernet/sing-box v1.14.12' /tmp/xrayrp-deps
           grep -Fx 'github.com/sagernet/sing v0.9.7-0.20261215065025-7151e5119da6' /tmp/xrayrp-deps
-          grep -Fx 'github.com/sagernet/sing-tun v0.9.7-0.20261215065133-72d5a0b1f096' /tmp/xrayrp-deps
+          grep -Fx 'github.com/sagernet/sing-tun v0.9.7-0.20261226025414-09853d2cb194' /tmp/xrayrp-deps
           grep -Fx 'github.com/sagernet/quic-go v0.61.0-sing-box-mod.16' /tmp/xrayrp-deps
           grep -Fx 'github.com/anytls/sing-anytls v0.0.13' /tmp/xrayrp-deps
-          docker run --rm --entrypoint XrayR "$image" version
+          banner=$(docker run --rm --entrypoint XrayR "$image" version)
+          echo "$banner"
+          if [[ "$IMAGE_TAG" == V.* ]]; then
+            [[ "$banner" == "XrayR ${IMAGE_TAG#V.} "* ]]
+          fi
       - name: Copy verified multi-architecture image to Docker Hub
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}

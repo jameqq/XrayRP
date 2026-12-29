@@ -2,6 +2,8 @@ package versioninfo
 
 import "runtime/debug"
 
+const Version = "9.12.30"
+
 type Dependencies struct {
 	XrayCore string
 	Hysteria string

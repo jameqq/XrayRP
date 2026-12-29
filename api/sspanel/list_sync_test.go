@@ -44,11 +44,9 @@ func TestListDelta(t *testing.T) {
 	if err != nil || len(*u) != 1 || (*u)[0].UUID != "new" {
 		t.Fatal("incorrect delta")
 	}
-	if _, err := c.GetUserList(); err == nil {
-		t.Fatal("wrong base accepted")
-	}
-	if _, err := c.GetUserList(); err != nil {
-		t.Fatal(err)
+	u, err = c.GetUserList()
+	if err != nil || step != 4 || len(*u) != 2 || (*u)[1].UUID != "old" || c.list.revision != "4" {
+		t.Fatal("wrong base must trigger an immediate full refresh")
 	}
 }
 func TestQueueIsolation(t *testing.T) {

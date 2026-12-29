@@ -3,11 +3,12 @@ package cmd
 import (
 	"fmt"
 
+	"github.com/Mtoly/XrayRP/common/versioninfo"
 	"github.com/spf13/cobra"
 )
 
 var (
-	version  = "9.12.29"
+	version  = versioninfo.Version
 	codename = "XrayR"
 	intro    = "A Xray backend that supports many panels"
 )

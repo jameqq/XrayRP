@@ -309,6 +309,11 @@ func (c *APIClient) GetXrayRCertConfig() (*api.XrayRCertConfig, error) {
 func (c *APIClient) GetUserList() (UserList *[]api.UserInfo, err error) {
 	c.list.Lock()
 	defer c.list.Unlock()
+	return c.fetchUsers(false)
+}
+
+// Retry a broken delta at most once, without a validator or a delta base.
+func (c *APIClient) fetchUsers(retry bool) (*[]api.UserInfo, error) {
 	path := "/mod_mu/users"
 	started := time.Now()
 	res, err := c.listRequest().
@@ -324,6 +329,9 @@ func (c *APIClient) GetUserList() (UserList *[]api.UserInfo, err error) {
 	}
 	// Etag identifier for a specific version of a resource. StatusCode = 304 means no changed
 	if err == nil && res != nil && res.StatusCode() == 304 {
+		if retry || res.Request.Header.Get("If-None-Match") == "" {
+			return nil, errors.New("unexpected 304 for full list")
+		}
 		return nil, errors.New(api.UserNotModified)
 	}
 
@@ -336,13 +344,20 @@ func (c *APIClient) GetUserList() (UserList *[]api.UserInfo, err error) {
 	revision := res.Header().Get("X-List-Revision")
 	delta := res.Header().Get("X-List-Delta") == "1"
 	if delta {
-		if revision == "" {
-			c.InvalidateUsers()
-			return nil, errors.New("missing revision")
+		if retry || res.Request.Header.Get("X-List-Base") == "" || revision == "" {
+			err = errors.New("unexpected delta or missing revision")
+		} else {
+			rows, err = mergeList(c.list.rows, c.list.revision, response.Data)
 		}
-		rows, err = mergeList(c.list.rows, c.list.revision, response.Data)
+		if err != nil && !retry {
+			c.InvalidateUsers()
+			return c.fetchUsers(true)
+		}
 	} else {
 		err = json.Unmarshal(response.Data, &rows)
+		if err == nil && rows == nil {
+			err = errors.New("null user list")
+		}
 	}
 	if err != nil {
 		c.InvalidateUsers()
