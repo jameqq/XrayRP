@@ -107,6 +107,7 @@ type PostData struct {
 
 // SystemLoad is the data structure of system load
 type SystemLoad struct {
+	BackendVersion       string            `json:"backend_version"`
 	Vless                *api.VlessProfile `json:"vless_profile,omitempty"`
 	RealityRequiresMLKEM *bool             `json:"reality_requires_x25519mlkem768,omitempty"`
 	Naive                *api.NaiveMetrics `json:"naive,omitempty"`

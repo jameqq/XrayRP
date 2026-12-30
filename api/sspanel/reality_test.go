@@ -16,6 +16,9 @@ func TestRealityHeartbeat(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
 			}
+			if body["backend_version"] == nil {
+				t.Error("missing backend version")
+			}
 			profile, reported := body["vless_profile"].(map[string]any)
 			if reported != (want != nil) || (reported && (len(profile) != 3 || profile["vision"] != true || profile["encrypted"] != true || profile["transport"] != "xhttp")) {
 				t.Error("unexpected profile")

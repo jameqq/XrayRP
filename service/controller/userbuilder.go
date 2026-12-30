@@ -62,7 +62,17 @@ func (c *Controller) vlessProfile() *api.VlessProfile {
 		return nil
 	}
 	d := strings.TrimSpace(c.config.VlessDecryption)
-	return &api.VlessProfile{Transport: strings.ToLower(strings.TrimSpace(n.TransportProtocol)), Encrypted: d != "" && d != "none", Vision: c.vlessFlow() == vless.XRV}
+	p := &api.VlessProfile{Transport: strings.ToLower(strings.TrimSpace(n.TransportProtocol)), Encrypted: d != "" && d != "none", Vision: c.vlessFlow() == vless.XRV}
+	if p.Encrypted {
+		p.PublicDigest = profilePublicDigest(d)
+	}
+	if p.Transport == "xhttp" || p.Transport == "splithttp" {
+		p.Mode = n.XHTTPMode
+		if p.Mode == "" {
+			p.Mode = "auto"
+		}
+	}
+	return p
 }
 
 func (c *Controller) buildVlessUser(userInfo *[]api.UserInfo) (users []*protocol.User) {

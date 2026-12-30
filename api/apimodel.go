@@ -37,6 +37,9 @@ type NaiveMetrics struct {
 
 // VlessProfile describes applied options only. Never send credentials or the decryption string.
 type VlessProfile struct {
+	Mode         string `json:"xhttp_mode,omitempty"`
+	PublicDigest string `json:"public_sha256,omitempty"`
+
 	Transport string `json:"transport"`
 	Encrypted bool   `json:"encrypted"`
 	Vision    bool   `json:"vision"`

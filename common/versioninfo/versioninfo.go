@@ -2,7 +2,7 @@ package versioninfo
 
 import "runtime/debug"
 
-const Version = "9.12.31"
+const Version = "9.12.32"
 
 type Dependencies struct {
 	XrayCore string

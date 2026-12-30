@@ -20,6 +20,7 @@ import (
 
 	"github.com/Mtoly/XrayRP/api"
 	"github.com/Mtoly/XrayRP/common"
+	"github.com/Mtoly/XrayRP/common/versioninfo"
 )
 
 var (
@@ -389,6 +390,7 @@ func (c *APIClient) fetchUsers(retry bool) (*[]api.UserInfo, error) {
 func (c *APIClient) ReportNodeStatus(nodeStatus *api.NodeStatus) (err error) {
 	path := fmt.Sprintf("/mod_mu/nodes/%d/info", c.NodeID)
 	systemLoad := SystemLoad{
+		BackendVersion:       versioninfo.Version,
 		RealityRequiresMLKEM: nodeStatus.RealityRequiresMLKEM,
 		Vless:                nodeStatus.Vless,
 		Naive:                nodeStatus.Naive,
