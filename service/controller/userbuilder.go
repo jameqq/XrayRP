@@ -43,8 +43,7 @@ func (c *Controller) buildVmessUser(userInfo *[]api.UserInfo) (users []*protocol
 	return users
 }
 
-func (c *Controller) buildVlessUser(userInfo *[]api.UserInfo) (users []*protocol.User) {
-	users = make([]*protocol.User, len(*userInfo))
+func (c *Controller) vlessFlow() string {
 	flow := strings.TrimSpace(c.nodeInfo.VlessFlow)
 	if flow != "" {
 		transport := strings.ToLower(strings.TrimSpace(c.nodeInfo.TransportProtocol))
@@ -54,6 +53,21 @@ func (c *Controller) buildVlessUser(userInfo *[]api.UserInfo) (users []*protocol
 			flow = ""
 		}
 	}
+	return flow
+}
+
+func (c *Controller) vlessProfile() *api.VlessProfile {
+	n := c.nodeInfo
+	if !n.EnableVless && !strings.EqualFold(n.NodeType, "vless") {
+		return nil
+	}
+	d := strings.TrimSpace(c.config.VlessDecryption)
+	return &api.VlessProfile{Transport: strings.ToLower(strings.TrimSpace(n.TransportProtocol)), Encrypted: d != "" && d != "none", Vision: c.vlessFlow() == vless.XRV}
+}
+
+func (c *Controller) buildVlessUser(userInfo *[]api.UserInfo) (users []*protocol.User) {
+	users = make([]*protocol.User, len(*userInfo))
+	flow := c.vlessFlow()
 	for i, user := range *userInfo {
 		vlessAccount := &vless.Account{
 			Id:   user.UUID,

@@ -710,12 +710,16 @@ func (c *Controller) userInfoMonitor() (err error) {
 	if err != nil {
 		c.logger.Print(err)
 	}
+	// The pinned XTLS/REALITY (4bb46b2afd8b) requires a hybrid ClientHello.
+	requiresMLKEM := usesReality(c.nodeInfo)
 	err = c.apiClient.ReportNodeStatus(
 		&api.NodeStatus{
-			CPU:    CPU,
-			Mem:    Mem,
-			Disk:   Disk,
-			Uptime: Uptime,
+			RealityRequiresMLKEM: &requiresMLKEM,
+			Vless:                c.vlessProfile(),
+			CPU:                  CPU,
+			Mem:                  Mem,
+			Disk:                 Disk,
+			Uptime:               Uptime,
 		})
 	if err != nil {
 		c.logger.Print(err)

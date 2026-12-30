@@ -382,23 +382,19 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 	streamSetting.Network = &transportProtocol
 
 	// Build TLS and REALITY settings
-	var isREALITY bool
-	// Prefer panel-provided REALITY settings; do not fall back to config.yml keys.
-	if nodeInfo.REALITYConfig != nil && nodeInfo.EnableREALITY {
+	isREALITY := usesReality(nodeInfo)
+	if isREALITY {
 		r := nodeInfo.REALITYConfig
-		if r.Dest != "" && r.PrivateKey != "" {
-			isREALITY = true
-			streamSetting.Security = "reality"
-			streamSetting.REALITYSettings = &conf.REALITYConfig{
-				Dest:         []byte(`"` + r.Dest + `"`),
-				Xver:         r.ProxyProtocolVer,
-				ServerNames:  r.ServerNames,
-				PrivateKey:   r.PrivateKey,
-				MinClientVer: r.MinClientVer,
-				MaxClientVer: r.MaxClientVer,
-				MaxTimeDiff:  r.MaxTimeDiff,
-				ShortIds:     r.ShortIds,
-			}
+		streamSetting.Security = "reality"
+		streamSetting.REALITYSettings = &conf.REALITYConfig{
+			Dest:         []byte(`"` + r.Dest + `"`),
+			Xver:         r.ProxyProtocolVer,
+			ServerNames:  r.ServerNames,
+			PrivateKey:   r.PrivateKey,
+			MinClientVer: r.MinClientVer,
+			MaxClientVer: r.MaxClientVer,
+			MaxTimeDiff:  r.MaxTimeDiff,
+			ShortIds:     r.ShortIds,
 		}
 	}
 
@@ -425,6 +421,11 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 	inboundDetourConfig.StreamSetting = streamSetting
 
 	return inboundDetourConfig.Build()
+}
+
+func usesReality(n *api.NodeInfo) bool {
+	return n != nil && n.EnableREALITY && n.REALITYConfig != nil &&
+		n.REALITYConfig.Dest != "" && n.REALITYConfig.PrivateKey != ""
 }
 
 func getCertFile(certConfig *mylego.CertConfig) (certFile string, keyFile string, err error) {

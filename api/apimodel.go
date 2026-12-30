@@ -35,12 +35,21 @@ type NaiveMetrics struct {
 	Expires int64  `json:"expires"`
 }
 
+// VlessProfile describes applied options only. Never send credentials or the decryption string.
+type VlessProfile struct {
+	Transport string `json:"transport"`
+	Encrypted bool   `json:"encrypted"`
+	Vision    bool   `json:"vision"`
+}
+
 type NodeStatus struct {
-	Naive  *NaiveMetrics
-	CPU    float64
-	Mem    float64
-	Disk   float64
-	Uptime uint64
+	Vless                *VlessProfile
+	RealityRequiresMLKEM *bool
+	Naive                *NaiveMetrics
+	CPU                  float64
+	Mem                  float64
+	Disk                 float64
+	Uptime               uint64
 }
 
 type NodeInfo struct {

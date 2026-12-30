@@ -389,9 +389,11 @@ func (c *APIClient) fetchUsers(retry bool) (*[]api.UserInfo, error) {
 func (c *APIClient) ReportNodeStatus(nodeStatus *api.NodeStatus) (err error) {
 	path := fmt.Sprintf("/mod_mu/nodes/%d/info", c.NodeID)
 	systemLoad := SystemLoad{
-		Naive:  nodeStatus.Naive,
-		Uptime: strconv.FormatUint(nodeStatus.Uptime, 10),
-		Load:   fmt.Sprintf("%.2f %.2f %.2f", nodeStatus.CPU/100, nodeStatus.Mem/100, nodeStatus.Disk/100),
+		RealityRequiresMLKEM: nodeStatus.RealityRequiresMLKEM,
+		Vless:                nodeStatus.Vless,
+		Naive:                nodeStatus.Naive,
+		Uptime:               strconv.FormatUint(nodeStatus.Uptime, 10),
+		Load:                 fmt.Sprintf("%.2f %.2f %.2f", nodeStatus.CPU/100, nodeStatus.Mem/100, nodeStatus.Disk/100),
 	}
 
 	res, err := c.client.R().

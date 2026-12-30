@@ -107,9 +107,11 @@ type PostData struct {
 
 // SystemLoad is the data structure of system load
 type SystemLoad struct {
-	Naive  *api.NaiveMetrics `json:"naive,omitempty"`
-	Uptime string            `json:"uptime"`
-	Load   string            `json:"load"`
+	Vless                *api.VlessProfile `json:"vless_profile,omitempty"`
+	RealityRequiresMLKEM *bool             `json:"reality_requires_x25519mlkem768,omitempty"`
+	Naive                *api.NaiveMetrics `json:"naive,omitempty"`
+	Uptime               string            `json:"uptime"`
+	Load                 string            `json:"load"`
 }
 
 // OnlineUser is the data structure of online user
