@@ -12,7 +12,7 @@ RUN GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} go build -p 2 -v 
 # Release
 FROM  alpine
 # 安装必要的工具包
-RUN  apk --update --no-cache add tzdata ca-certificates \
+RUN  apk --update --no-cache add tzdata ca-certificates nftables \
     && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
 RUN mkdir /etc/XrayR/
 COPY --from=builder /app/XrayR /usr/local/bin

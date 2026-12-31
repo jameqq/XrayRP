@@ -390,7 +390,7 @@ func (c *APIClient) fetchUsers(retry bool) (*[]api.UserInfo, error) {
 func (c *APIClient) ReportNodeStatus(nodeStatus *api.NodeStatus) (err error) {
 	path := fmt.Sprintf("/mod_mu/nodes/%d/info", c.NodeID)
 	systemLoad := SystemLoad{
-		BackendVersion:       versioninfo.Version,
+		BackendVersion: versioninfo.Version, Protocol: c.NodeType, Hop: nodeStatus.Hop,
 		RealityRequiresMLKEM: nodeStatus.RealityRequiresMLKEM,
 		Vless:                nodeStatus.Vless,
 		Naive:                nodeStatus.Naive,
@@ -925,7 +925,12 @@ func (c *APIClient) ParseHysteria2NodeResponse(nodeInfoResponse *NodeInfoRespons
 	} else {
 		speedLimit = uint64((nodeInfoResponse.SpeedLimit * 1000000) / 8)
 	}
-	return &api.NodeInfo{NodeType: "Hysteria2", NodeID: c.NodeID, Port: port, SpeedLimit: speedLimit, TransportProtocol: "udp", Host: host, SNI: params["sni"], EnableTLS: true, Hysteria2Config: &api.Hysteria2Config{Obfs: params["obfs"], ObfsPassword: params["obfs_password"], UpMbps: parseIntString(params["upmbps"], 0), DownMbps: parseIntString(params["downmbps"], 0), IgnoreClientBandwidth: parseBoolString(params["ignore_client_bandwidth"])}}, nil
+	ports := params["mport"]
+	if ports == "" {
+		ports = params["ports"]
+	}
+	ports = strings.ReplaceAll(strings.ReplaceAll(ports, ":", "-"), " ", "")
+	return &api.NodeInfo{NodeType: "Hysteria2", NodeID: c.NodeID, Port: port, SpeedLimit: speedLimit, TransportProtocol: "udp", Host: host, SNI: params["sni"], EnableTLS: true, Hysteria2Config: &api.Hysteria2Config{ManagedHops: true, PortHopEnabled: ports != "" && params["port_hop_enable"] == "1", PortHopPorts: ports, Obfs: params["obfs"], ObfsPassword: params["obfs_password"], UpMbps: parseIntString(params["upmbps"], 0), DownMbps: parseIntString(params["downmbps"], 0), IgnoreClientBandwidth: parseBoolString(params["ignore_client_bandwidth"])}}, nil
 }
 
 func (c *APIClient) ParseTuicNodeResponse(nodeInfoResponse *NodeInfoResponse) (*api.NodeInfo, error) {

@@ -154,6 +154,10 @@ func (h *Hysteria2Service) Close() error {
 	// Best-effort cleanup of any iptables rules we previously installed for
 	// Hysteria2 port hopping.
 	h.reloadMu.Lock()
+	if h.hop != nil {
+		syncHops(h.nodeInfo.NodeID, uint16(h.nodeInfo.Port), "")
+		h.hop = nil
+	}
 	if len(h.portHopRules) > 0 {
 		deletePortHopIptablesRules(h.portHopRules, h.logger)
 		h.portHopRules = nil
@@ -200,9 +204,10 @@ func (h *Hysteria2Service) reloadNode(nodeInfo *api.NodeInfo) error {
 	oldInfo := h.nodeInfo
 	h.nodeInfo = nodeInfo
 
-	// Update port hopping iptables rules according to the latest node
-	// configuration before we rebuild the underlying Hysteria2 server.
-	h.updatePortHopRulesLocked()
+	if h.hop != nil {
+		syncHops(oldInfo.NodeID, uint16(oldInfo.Port), "")
+		h.hop = nil
+	}
 
 	// Keep CertDomain in sync with the panel SNI when it was originally
 	// derived from SNI/Host. If the user configured a custom CertDomain,
@@ -252,6 +257,7 @@ func (h *Hysteria2Service) reloadNode(nodeInfo *api.NodeInfo) error {
 		return err
 	}
 	h.server = srv
+	h.updatePortHopRulesLocked()
 
 	go func() {
 		if err := h.server.Serve(); err != nil {

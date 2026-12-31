@@ -63,6 +63,9 @@ func (c *Controller) vlessProfile() *api.VlessProfile {
 	}
 	d := strings.TrimSpace(c.config.VlessDecryption)
 	p := &api.VlessProfile{Transport: strings.ToLower(strings.TrimSpace(n.TransportProtocol)), Encrypted: d != "" && d != "none", Vision: c.vlessFlow() == vless.XRV}
+	if usesReality(n) {
+		addTargetProfile(p, n)
+	}
 	if p.Encrypted {
 		p.PublicDigest = profilePublicDigest(d)
 	}

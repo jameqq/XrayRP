@@ -301,7 +301,13 @@ func (h *Hysteria2Service) userMonitor() error {
 	if statusErr != nil {
 		h.logger.Print(statusErr)
 	} else {
-		if err := h.apiClient.ReportNodeStatus(&api.NodeStatus{CPU: CPU, Mem: Mem, Disk: Disk, Uptime: Uptime}); err != nil {
+		h.reloadMu.Lock()
+		if h.hop != nil {
+			h.updatePortHopRulesLocked()
+		}
+		hop := h.hop
+		h.reloadMu.Unlock()
+		if err := h.apiClient.ReportNodeStatus(&api.NodeStatus{Hop: hop, CPU: CPU, Mem: Mem, Disk: Disk, Uptime: Uptime}); err != nil {
 			h.logger.Print(err)
 		}
 	}

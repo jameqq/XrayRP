@@ -50,6 +50,7 @@ type Hysteria2Service struct {
 	// port hopping so that we can reliably remove or update them when the
 	// panel configuration changes or the service stops.
 	portHopRules []portHopRule
+	hop          *api.HopStatus
 }
 
 type userRecord struct {

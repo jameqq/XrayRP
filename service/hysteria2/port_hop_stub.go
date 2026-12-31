@@ -7,6 +7,8 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+func syncHops(int, uint16, string) bool { return false }
+
 // On non-Linux platforms there is no iptables binary. We simply log and skip
 // installing rules so that the core Hysteria2 service can still run.
 

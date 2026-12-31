@@ -21,6 +21,21 @@ func (h *Hysteria2Service) refreshPortHopRules() {
 // Hysteria2 port hopping based on the current h.nodeInfo. It must be called
 // with reloadMu held.
 func (h *Hysteria2Service) updatePortHopRulesLocked() {
+	if n := h.nodeInfo; n != nil && n.Hysteria2Config != nil && n.Hysteria2Config.ManagedHops {
+		h.hop = nil
+		cfg := n.Hysteria2Config
+		if !cfg.PortHopEnabled {
+			syncHops(n.NodeID, uint16(n.Port), "")
+			return
+		}
+		ok := syncHops(n.NodeID, uint16(n.Port), cfg.PortHopPorts)
+		if !ok {
+			syncHops(n.NodeID, uint16(n.Port), "")
+			h.logger.Warn("Managed UDP port range unavailable, keeping primary port")
+		}
+		h.hop = &api.HopStatus{Port: n.Port, Ports: cfg.PortHopPorts, Ready: ok}
+		return
+	}
 	// First remove previously installed rules, if any.
 	if len(h.portHopRules) > 0 {
 		deletePortHopIptablesRules(h.portHopRules, h.logger)

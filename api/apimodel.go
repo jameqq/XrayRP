@@ -37,15 +37,25 @@ type NaiveMetrics struct {
 
 // VlessProfile describes applied options only. Never send credentials or the decryption string.
 type VlessProfile struct {
-	Mode         string `json:"xhttp_mode,omitempty"`
-	PublicDigest string `json:"public_sha256,omitempty"`
+	Names        []string `json:"names,omitempty"`
+	ShortHashes  []string `json:"short_hashes,omitempty"`
+	Target       string   `json:"target_tls,omitempty"`
+	CertExpires  int64    `json:"cert_expires,omitempty"`
+	Mode         string   `json:"xhttp_mode,omitempty"`
+	PublicDigest string   `json:"public_sha256,omitempty"`
 
 	Transport string `json:"transport"`
 	Encrypted bool   `json:"encrypted"`
 	Vision    bool   `json:"vision"`
 }
 
+type HopStatus struct {
+	Port  uint32 `json:"port"`
+	Ports string `json:"ports"`
+	Ready bool   `json:"ready"`
+}
 type NodeStatus struct {
+	Hop                  *HopStatus
 	Vless                *VlessProfile
 	RealityRequiresMLKEM *bool
 	Naive                *NaiveMetrics
@@ -190,6 +200,7 @@ type Hysteria2Config struct {
 	UpMbps                int
 	DownMbps              int
 	IgnoreClientBandwidth bool
+	ManagedHops           bool
 	PortHopEnabled        bool
 	PortHopPorts          string
 }
