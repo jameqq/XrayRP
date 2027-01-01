@@ -60,7 +60,7 @@ jobs:
           go version -m /tmp/XrayR | tee /tmp/xrayrp-buildinfo
           grep -Fx "/tmp/XrayR: go1.27.5" /tmp/xrayrp-buildinfo
           awk '$1 == "dep" {print $2, $3}' /tmp/xrayrp-buildinfo > /tmp/xrayrp-deps
-          grep -Fx 'github.com/xtls/xray-core v1.260327.1-0.20261222153708-cb0b20ee851d' /tmp/xrayrp-deps
+          grep -Fx 'github.com/xtls/xray-core v1.260327.1-0.20261231044821-b1ed35bdafa1' /tmp/xrayrp-deps
           grep -Fx 'github.com/xtls/reality v0.0.0-20261108101329-4bb46b2afd8b' /tmp/xrayrp-deps
           grep -Fx 'github.com/apernet/hysteria/core/v2 v2.14.1' /tmp/xrayrp-deps
           grep -Fx 'github.com/apernet/hysteria/extras/v2 v2.14.1' /tmp/xrayrp-deps

@@ -108,8 +108,8 @@ func (w *dataPathWrapper) Dispatch(ctx context.Context, link *buf.Link) {
 			// Rule check (single pass — dispatcher no longer duplicates this)
 			if w.ruleMgr != nil {
 				var destStr string
-				if outs := session.OutboundsFromContext(ctx); len(outs) > 0 {
-					destStr = outs[len(outs)-1].Target.String()
+				if ob := session.OutboundFromContext(ctx); ob != nil {
+					destStr = ob.Target.String()
 				}
 				if destStr != "" && w.ruleMgr.Detect(nodeTag, destStr, email, srcIP) {
 					common.Close(link.Writer)

@@ -12,7 +12,6 @@ import (
 	"github.com/xtls/xray-core/app/outbound"
 	"github.com/xtls/xray-core/app/policy"
 	"github.com/xtls/xray-core/app/router"
-	routingSession "github.com/xtls/xray-core/app/router/session"
 	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
@@ -232,12 +231,11 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
 	if !destination.IsValid() {
 		return nil, newError("Dispatcher: Invalid destination")
 	}
-	outbounds := session.OutboundsFromContext(ctx)
-	if len(outbounds) == 0 {
-		outbounds = []*session.Outbound{{}}
-		ctx = session.ContextWithOutbounds(ctx, outbounds)
+	ob := session.OutboundFromContext(ctx)
+	if ob == nil {
+		ob = new(session.Outbound)
+		ctx = session.ContextWithOutbound(ctx, ob)
 	}
-	ob := outbounds[len(outbounds)-1]
 	ob.OriginalTarget = destination
 	ob.Target = destination
 	content := session.ContentFromContext(ctx)
@@ -292,12 +290,11 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
 	if !destination.IsValid() {
 		return newError("Dispatcher: Invalid destination.")
 	}
-	outbounds := session.OutboundsFromContext(ctx)
-	if len(outbounds) == 0 {
-		outbounds = []*session.Outbound{{}}
-		ctx = session.ContextWithOutbounds(ctx, outbounds)
+	ob := session.OutboundFromContext(ctx)
+	if ob == nil {
+		ob = new(session.Outbound)
+		ctx = session.ContextWithOutbound(ctx, ob)
 	}
-	ob := outbounds[len(outbounds)-1]
 	ob.OriginalTarget = destination
 	ob.Target = destination
 	content := session.ContentFromContext(ctx)
@@ -409,8 +406,8 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, 
 	// Doing it here as well would double-check every connection.
 	// Only routing logic remains here.
 
-	routingLink := routingSession.AsRoutingContext(ctx)
-	inTag := routingLink.GetInboundTag()
+	routingLink := router.ContextFromSession(ctx)
+	inTag := routingLink.InboundTag
 	isPickRoute := 0
 
 	if sessionInbound := session.InboundFromContext(ctx); sessionInbound != nil && sessionInbound.Tag != "" {
@@ -444,7 +441,7 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, 
 			}
 		} else if d.router != nil {
 			if route, err := d.router.PickRoute(routingLink); err == nil {
-				outTag := route.GetOutboundTag()
+				outTag := route.OutboundTag
 				if h := d.ohm.GetHandler(outTag); h != nil {
 					isPickRoute = 2
 					errors.LogInfo(ctx, "taking detour [", outTag, "] for [", destination, "]")
