@@ -26,6 +26,7 @@ func New(apiClient api.API, cfg *controller.Config) *AnyTLSService {
 	})
 	return &AnyTLSService{
 		apiClient:    apiClient,
+		masque:       strings.EqualFold(clientInfo.NodeType, "MASQUE"),
 		naive:        strings.EqualFold(clientInfo.NodeType, "NaiveProxy") || strings.EqualFold(clientInfo.NodeType, "Naive"),
 		activeNaive:  make(map[*connCounter]struct{}),
 		config:       cfg,
@@ -39,6 +40,9 @@ func New(apiClient api.API, cfg *controller.Config) *AnyTLSService {
 }
 
 func (s *AnyTLSService) supports(kind string) bool {
+	if s.masque {
+		return kind == "MASQUE"
+	}
 	if s.naive {
 		return kind == "NaiveProxy"
 	}
@@ -61,7 +65,7 @@ func (s *AnyTLSService) Start() error {
 	if s.config == nil || s.config.CertConfig == nil {
 		return fmt.Errorf("CertConfig is required for %s", nodeInfo.NodeType)
 	}
-	if !s.naive && nodeInfo.AnyTLSConfig == nil {
+	if !s.naive && !s.masque && nodeInfo.AnyTLSConfig == nil {
 		nodeInfo.AnyTLSConfig = &api.AnyTLSConfig{}
 	}
 
@@ -171,7 +175,7 @@ func (s *AnyTLSService) reloadNode(nodeInfo *api.NodeInfo) error {
 	if s.config == nil || s.config.CertConfig == nil {
 		return fmt.Errorf("CertConfig is required for %s", nodeInfo.NodeType)
 	}
-	if !s.naive && nodeInfo.AnyTLSConfig == nil {
+	if !s.naive && !s.masque && nodeInfo.AnyTLSConfig == nil {
 		nodeInfo.AnyTLSConfig = &api.AnyTLSConfig{}
 	}
 

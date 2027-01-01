@@ -25,9 +25,13 @@ import (
 )
 
 func naiveUser(uuid string) option.AnyTLSUser {
+	return endpointUser("naive", uuid)
+}
+
+func endpointUser(protocol, uuid string) option.AnyTLSUser {
 	derive := func(label string) string {
 		h := hmac.New(sha256.New, []byte(uuid))
-		h.Write([]byte("metron/naive/" + label))
+		h.Write([]byte("metron/" + protocol + "/" + label))
 		return hex.EncodeToString(h.Sum(nil))
 	}
 	return option.AnyTLSUser{Name: derive("name")[:24], Password: derive("password")}
@@ -43,7 +47,7 @@ type naiveListener struct {
 	router  adapter.Router
 	logger  log.ContextLogger
 	address string
-	cert    tls.Certificate
+	cert    atomic.Pointer[tls.Certificate]
 	handler atomic.Pointer[naive.Inbound]
 }
 
@@ -56,9 +60,51 @@ func newNaiveListener(ctx context.Context, r adapter.Router, l log.ContextLogger
 	if err != nil {
 		return nil, err
 	}
-	n := &naiveListener{expires: leaf.NotAfter.Unix(), network: o.Network, Adapter: inbound.NewAdapter("naive", tag), ctx: ctx, router: r, logger: l, cert: cert, address: net.JoinHostPort(netip.Addr(*o.Listen).String(), fmt.Sprint(o.ListenPort))}
+	n := &naiveListener{expires: leaf.NotAfter.Unix(), network: o.Network, Adapter: inbound.NewAdapter("naive", tag), ctx: ctx, router: r, logger: l, address: net.JoinHostPort(netip.Addr(*o.Listen).String(), fmt.Sprint(o.ListenPort))}
+	n.cert.Store(&cert)
 	return n, n.replaceUsers(o.Users)
 }
+func (n *naiveListener) certificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return n.cert.Load(), nil
+}
+
+// Switch both H2 and H3 atomically only after checking the replacement pair.
+func (s *AnyTLSService) refreshNaiveCertificate() error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+	if s.box == nil {
+		return nil
+	}
+	cfg := s.config.CertConfig
+	cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
+	if err != nil {
+		return err
+	}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		return err
+	}
+	if time.Now().Before(leaf.NotBefore) || !time.Now().Before(leaf.NotAfter) {
+		return errors.New("NaiveProxy certificate is outside its validity period")
+	}
+	name := s.nodeInfo.SNI
+	if name == "" {
+		name = s.nodeInfo.Host
+	}
+	if name != "" {
+		if err := leaf.VerifyHostname(name); err != nil {
+			return err
+		}
+	}
+	i, ok := s.box.Inbound().Get(s.inboundTag)
+	if !ok {
+		return errors.New("NaiveProxy listener not found")
+	}
+	i.(*naiveListener).cert.Store(&cert)
+	s.naiveExpires.Store(leaf.NotAfter.Unix())
+	return nil
+}
+
 func (n *naiveListener) replaceUsers(users []auth.User) error {
 	if len(users) == 0 {
 		n.handler.Store(nil)
@@ -87,7 +133,7 @@ func (n *naiveListener) Start(stage adapter.StartStage, scope *adapter.Scope) er
 		if err != nil {
 			return fmt.Errorf("NaiveProxy HTTP/3 listen: %w", err)
 		}
-		srv := &http3.Server{Handler: n, IdleTimeout: 2 * time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{n.cert}}}
+		srv := &http3.Server{Handler: n, IdleTimeout: 2 * time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: n.certificate}}
 		scope.Add(udp.Close)
 		scope.Add(srv.Close)
 		go func() {
@@ -103,7 +149,7 @@ func (n *naiveListener) Start(stage adapter.StartStage, scope *adapter.Scope) er
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: n, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{n.cert}}}
+	srv := &http.Server{Handler: n, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: n.certificate}}
 	scope.Add(srv.Close)
 	go func() {
 		if err := srv.ServeTLS(ln, "", ""); err != nil && err != http.ErrServerClosed {

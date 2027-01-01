@@ -42,6 +42,7 @@ type AnyTLSService struct {
 	ipLastActive     map[string]map[string]time.Time // authKey -> ip -> last active time
 	authDirty        bool
 	naive            bool
+	masque           bool
 	naiveH2, naiveH3 atomic.Uint64
 	naiveExpires     atomic.Int64
 	activeNaive      map[*connCounter]struct{}

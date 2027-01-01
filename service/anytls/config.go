@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"os"
+	"strings"
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter/inbound"
@@ -87,6 +89,28 @@ func (s *AnyTLSService) buildSingBox() (*box.Box, string, error) {
 	if s.naive {
 		opts.Inbounds[0] = option.Inbound{Type: "metron-naive", Tag: s.inboundTag, Options: &option.NaiveInboundOptions{Network: option.NetworkList(s.nodeInfo.TransportProtocol), ListenOptions: listen, Users: naiveAccounts(users), InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{TLS: tlsOpt}}}
 	}
+	if s.masque {
+		server := &option.MASQUEServerEndpointOptions{
+			ListenOptions:              listen,
+			MASQUEEndpointOptions:      option.MASQUEEndpointOptions{MTU: 1280},
+			Address:                    []netip.Prefix{netip.MustParsePrefix("10.85.0.1/16")},
+			Version:                    []int{3},
+			InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{TLS: tlsOpt},
+		}
+		if s.nodeInfo.TransportProtocol == "tcp" {
+			if !strings.Contains(","+os.Getenv("GODEBUG")+",", ",http2xconnect=1,") {
+				return nil, "", fmt.Errorf("MASQUE HTTP/2 requires GODEBUG=http2xconnect=1 at process startup")
+			}
+			server.Version = []int{2}
+		}
+		for _, u := range users {
+			server.Users = append(server.Users, option.MASQUEServerUser{VPNServerUser: option.VPNServerUser{Username: u.Name, Password: u.Password}})
+		}
+		opts.Inbounds = nil
+		if len(server.Users) != 0 {
+			opts.Endpoints = []option.Endpoint{{Type: "masque-server", Tag: s.inboundTag, Options: server}}
+		}
+	}
 	opts.Outbounds = []option.Outbound{
 		{
 			Type:    "direct",
@@ -152,6 +176,12 @@ func (s *AnyTLSService) certMonitor() error {
 	}
 
 	switch s.config.CertConfig.CertMode {
+	case "file":
+		if s.naive {
+			if err := s.refreshNaiveCertificate(); err != nil {
+				s.logger.Warnf("NaiveProxy keeping last certificate: %v", err)
+			}
+		}
 	case "dns", "http", "tls":
 		lego, err := mylego.New(s.config.CertConfig)
 		if err != nil {

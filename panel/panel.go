@@ -258,7 +258,7 @@ func (p *Panel) Start() error {
 			controllerService = hysteria2.New(apiClient, controllerConfig)
 		case strings.EqualFold(nodeType, "Tuic"):
 			controllerService = tuic.New(apiClient, controllerConfig)
-		case strings.EqualFold(nodeType, "AnyTLS"), strings.EqualFold(nodeType, "NaiveProxy"), strings.EqualFold(nodeType, "Naive"):
+		case strings.EqualFold(nodeType, "MASQUE"), strings.EqualFold(nodeType, "AnyTLS"), strings.EqualFold(nodeType, "NaiveProxy"), strings.EqualFold(nodeType, "Naive"):
 			controllerService = anytls.New(apiClient, controllerConfig)
 		default:
 			controllerService = controller.NewWithDispatcher(server, apiClient, controllerConfig, nodeConfig.PanelType, managed)

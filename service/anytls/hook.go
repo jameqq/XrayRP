@@ -84,7 +84,7 @@ func (c *connCounter) Close() error {
 		}
 
 		c.svc.mu.Lock()
-		if c.svc.naive {
+		if c.svc.naive || c.svc.masque {
 			delete(c.svc.activeNaive, c)
 			host = c.host
 			for other := range c.svc.activeNaive {
@@ -114,11 +114,16 @@ func (c *connCounter) Close() error {
 
 type packetConnCounter struct {
 	N.PacketConn
+	limiter *rate.Limiter
 	svc     *AnyTLSService
 	user    string
 	host    string
 	blocked bool
 }
+
+// Preserve the tunnel writer's IP/UDP header reservation through the accounting wrapper.
+func (c *packetConnCounter) FrontHeadroom() int { return N.CalculateFrontHeadroom(c.PacketConn) }
+func (c *packetConnCounter) RearHeadroom() int  { return N.CalculateRearHeadroom(c.PacketConn) }
 
 func (c *packetConnCounter) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
 	if c.blocked {
@@ -126,6 +131,9 @@ func (c *packetConnCounter) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) 
 	}
 	destination, err := c.PacketConn.ReadPacket(buffer)
 	if err == nil && c.svc != nil {
+		if c.limiter != nil {
+			_ = ratelimit.WaitN(context.Background(), c.limiter, buffer.Len())
+		}
 		c.svc.addTraffic(c.user, int64(buffer.Len()), 0)
 		c.svc.updateOnlineIPSimple(c.user, c.host)
 	}
@@ -138,6 +146,9 @@ func (c *packetConnCounter) WritePacket(buffer *buf.Buffer, destination M.Socksa
 		return io.EOF
 	}
 	n := buffer.Len()
+	if c.limiter != nil {
+		_ = ratelimit.WaitN(context.Background(), c.limiter, n)
+	}
 	err := c.PacketConn.WritePacket(buffer, destination)
 	if err == nil && c.svc != nil {
 		c.svc.addTraffic(c.user, 0, int64(n))
@@ -180,7 +191,7 @@ func (t *anyTLSTracker) RoutedConnection(ctx context.Context, conn net.Conn, m a
 		return conn
 	}
 	if m.User == "" {
-		if t.svc.naive {
+		if t.svc.naive || t.svc.masque {
 			_ = conn.Close()
 		}
 		return conn
@@ -224,7 +235,7 @@ func (t *anyTLSTracker) RoutedConnection(ctx context.Context, conn net.Conn, m a
 			remote, dest, nodeTag)
 	}
 
-	blocked := false
+	blocked := t.svc.masque && !ok
 
 	// Audit check: if a rule hits, mark this connection as blocked and close it.
 	if ok && dest != "" && t.svc.rules != nil {
@@ -251,7 +262,7 @@ func (t *anyTLSTracker) RoutedConnection(ctx context.Context, conn net.Conn, m a
 	}
 
 	c := &connCounter{Conn: conn, svc: t.svc, user: m.User, host: remote}
-	if t.svc.naive {
+	if t.svc.naive || t.svc.masque {
 		c.protocol, _ = ctx.Value(naiveProtocol{}).(int)
 		t.svc.mu.Lock()
 		_, allowed := t.svc.users[m.User]
@@ -277,7 +288,7 @@ func (t *anyTLSTracker) RoutedPacketConnection(_ context.Context, conn N.PacketC
 		return conn
 	}
 	if m.User == "" {
-		if t.svc.naive {
+		if t.svc.naive || t.svc.masque {
 			_ = conn.Close()
 		}
 		return conn
@@ -327,7 +338,7 @@ func (t *anyTLSTracker) RoutedPacketConnection(_ context.Context, conn N.PacketC
 			remote, dest, nodeTag)
 	}
 
-	blocked := false
+	blocked := t.svc.masque && !ok
 
 	// Audit check for UDP: if a rule hits, block this logical session.
 	if ok && dest != "" && t.svc.rules != nil {
@@ -350,7 +361,13 @@ func (t *anyTLSTracker) RoutedPacketConnection(_ context.Context, conn N.PacketC
 		return &packetConnCounter{PacketConn: conn, svc: t.svc, user: m.User, host: host, blocked: true}
 	}
 
-	return &packetConnCounter{PacketConn: conn, svc: t.svc, user: m.User, host: host}
+	pc := &packetConnCounter{PacketConn: conn, svc: t.svc, user: m.User, host: host}
+	if t.svc.masque {
+		t.svc.mu.RLock()
+		pc.limiter = t.svc.rateLimiters[m.User]
+		t.svc.mu.RUnlock()
+	}
+	return pc
 }
 
 // RoutedFlow handles TUN flows; this service uses connection and packet tracking.

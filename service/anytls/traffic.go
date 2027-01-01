@@ -35,11 +35,15 @@ func (s *AnyTLSService) syncUsers(userInfo *[]api.UserInfo) {
 
 	for _, u := range *userInfo {
 		keys := []string{u.UUID, u.Passwd}
-		if s.naive {
+		if s.naive || s.masque {
 			if u.UUID == "" || u.UID <= 0 {
 				continue
 			}
-			cred := naiveUser(u.UUID)
+			kind := "naive"
+			if s.masque {
+				kind = "masque"
+			}
+			cred := endpointUser(kind, u.UUID)
 			authUsers = append(authUsers, cred)
 			keys = []string{cred.Name}
 		}
@@ -85,7 +89,7 @@ func (s *AnyTLSService) syncUsers(userInfo *[]api.UserInfo) {
 			}
 		}
 
-		if s.naive {
+		if s.naive || s.masque {
 			continue
 		}
 		if u.UUID != "" {
@@ -238,7 +242,7 @@ func (s *AnyTLSService) takeSample(includeOnline bool) ([]api.UserTraffic, []api
 	for uuid, t := range s.traffic {
 		user, ok := s.users[uuid]
 		if !ok {
-			if !s.naive || t.UID == 0 {
+			if (!s.naive && !s.masque) || t.UID == 0 {
 				continue
 			}
 			// Retain bytes accrued between the last sample and UUID rotation.

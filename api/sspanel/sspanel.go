@@ -217,10 +217,32 @@ func (c *APIClient) GetNodeInfo() (nodeInfo *api.NodeInfo, err error) {
 	}
 
 	naive := strings.EqualFold(c.NodeType, "NaiveProxy") || strings.EqualFold(c.NodeType, "Naive")
+	masque := strings.EqualFold(c.NodeType, "MASQUE")
+	if masque != (nodeInfoResponse.Sort == 20) {
+		return nil, errors.New("SSPanel MASQUE requires matching NodeType and sort 20")
+	}
 	if naive != (nodeInfoResponse.Sort == 19) {
 		return nil, errors.New("SSPanel NaiveProxy requires matching NodeType and sort 19")
 	}
-	if naive {
+	if masque {
+		_, params := parseServerSpec(nodeInfoResponse.RawServerString)
+		if params["port"] == "" || params["sni"] == "" {
+			return nil, errors.New("MASQUE requires port and sni")
+		}
+		nodeInfo, err = c.ParseAnyTLSNodeResponse(nodeInfoResponse)
+		if err == nil {
+			nodeInfo.NodeType = "MASQUE"
+			switch params["version"] {
+			case "2":
+				nodeInfo.TransportProtocol = "tcp"
+			case "", "3":
+				nodeInfo.TransportProtocol = "udp"
+			default:
+				return nil, errors.New("invalid MASQUE version, use 2 or 3")
+			}
+			nodeInfo.AnyTLSConfig = nil
+		}
+	} else if naive {
 		host, params := parseServerSpec(nodeInfoResponse.RawServerString)
 		if params["port"] == "" {
 			nodeInfoResponse.RawServerString = host + ";port=443"
