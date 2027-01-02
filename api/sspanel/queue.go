@@ -107,6 +107,23 @@ func (c *APIClient) persist(data []UserTraffic, now int64) error {
 	return nil
 }
 
+func (b *trafficBatch) valid() bool {
+	if len(b.ID) != 32 || len(b.Data) == 0 || b.Start <= 0 || b.Start > b.End {
+		return false
+	}
+	for _, ch := range b.ID {
+		if !(ch >= 'a' && ch <= 'f' || ch >= '0' && ch <= '9') {
+			return false
+		}
+	}
+	for _, row := range b.Data {
+		if row.UID <= 0 || row.Upload < 0 || row.Download < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *APIClient) flush(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
@@ -116,21 +133,22 @@ func (c *APIClient) flush(dir string) error {
 		return err
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	sent := 0
+	processed := 0
 	for _, e := range entries {
-		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
+		if e.IsDir() || e.Type()&os.ModeSymlink != 0 || filepath.Ext(e.Name()) != ".json" {
 			continue
 		}
-		if sent >= 32 || time.Now().After(deadline) {
+		if processed >= 32 || time.Now().After(deadline) {
 			break
 		}
+		processed++
 		path := filepath.Join(dir, e.Name())
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
 		var batch trafficBatch
-		if err = json.Unmarshal(raw, &batch); err != nil || len(batch.ID) != 32 || len(batch.Data) == 0 || batch.Start > batch.End || e.Name() != fmt.Sprintf("%012d-%s.json", batch.End, batch.ID) {
+		if err = json.Unmarshal(raw, &batch); err != nil || !batch.valid() || e.Name() != fmt.Sprintf("%012d-%s.json", batch.End, batch.ID) {
 			if err = os.Rename(path, path+".bad"); err != nil {
 				return err
 			}
@@ -159,7 +177,6 @@ func (c *APIClient) flush(dir string) error {
 		if err = os.Remove(path); err != nil {
 			return err
 		}
-		sent++
 	}
 	return nil
 }

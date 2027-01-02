@@ -99,6 +99,10 @@ func inspectQueue(dir string) (count int, oldest int64, isolated int, amount int
 		return
 	}
 	for _, f := range files {
+		if f.Type()&os.ModeSymlink != 0 {
+			isolated++
+			continue
+		}
 		if f.IsDir() {
 			continue
 		}

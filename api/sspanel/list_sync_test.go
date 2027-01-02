@@ -92,7 +92,7 @@ func TestClockRetry(t *testing.T) {
 	defer s.Close()
 	c := New(&api.Config{NodeID: 2, APIHost: s.URL})
 	c.durable = true
-	if err := c.enqueue([]UserTraffic{{Download: 15}}, time.Now().Unix()); err != nil {
+	if err := c.enqueue([]UserTraffic{{UID: 42, Download: 15}}, time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if n, _, bad := queueStats(c.queueDir()); n != 1 || bad != 0 {
@@ -101,5 +101,28 @@ func TestClockRetry(t *testing.T) {
 	c.FlushPending()
 	if n, _, bad := queueStats(c.queueDir()); n != 0 || bad != 0 || count != 2 {
 		t.Fatal("clock retry failed")
+	}
+}
+
+func TestQueueIsolationBudget(t *testing.T) {
+	dir := t.TempDir()
+	c := &APIClient{}
+	for j := 0; j < 35; j++ {
+		b := trafficBatch{ID: fmt.Sprintf("%032x", j), Start: 1, End: 2, Data: []UserTraffic{{UID: 1, Download: -1}}}
+		raw, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(dir, "000000000002-"+b.ID+".json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []int{32, 35} {
+		if err := c.flush(dir); err != nil {
+			t.Fatal(err)
+		}
+		if n, _, bad := queueStats(dir); bad != want || n != 35-want {
+			t.Fatalf("pending %d isolated %d", n, bad)
+		}
 	}
 }
